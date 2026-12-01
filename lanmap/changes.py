@@ -213,6 +213,29 @@ def _findings_diff(old: dict, new: dict, pairs: list[tuple[dict, dict]], tested_
     return added, removed, first
 
 
+VPN_STATES = {"up": "работает", "degraded": "с перебоями", "down": "не работает", "idle": "без трафика",
+              "off": "выключен", "unknown": "нечем проверить"}
+
+
+def _vpn_changes(old: dict | None, new: dict | None) -> list[str]:
+    """Туннели появились / исчезли / сменили состояние. Нет файла VPN в одном из срезов — не сравниваем."""
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return []
+    o = {t["id"]: t for t in old.get("tunnels") or [] if t.get("id")}
+    n = {t["id"]: t for t in new.get("tunnels") or [] if t.get("id")}
+    out = []
+    for tid, t in n.items():
+        name = f'VPN «{t.get("label") or tid}»'
+        if tid not in o:
+            out.append(f"{name}: появился")
+        else:
+            a, b = o[tid].get("state") or "unknown", t.get("state") or "unknown"
+            if a != b:
+                out.append(f"{name}: {VPN_STATES.get(a, a)} → {VPN_STATES.get(b, b)}")
+    out += [f'VPN «{t.get("label") or tid}»: исчез' for tid, t in o.items() if tid not in n]
+    return out
+
+
 def compare(old: dict, new: dict, tested_old: set[int] | None = None, tested_new: set[int] | None = None) -> dict:
     """Две модели (как в devices.json) → блок изменений для отчёта."""
     old_router, new_router = old.get("router"), new.get("router")
@@ -278,6 +301,8 @@ def compare(old: dict, new: dict, tested_old: set[int] | None = None, tested_new
             and old_router["firmware"] != new_router["firmware"]:
         result["router"].append(f'прошивка роутера: {old_router["firmware"]} → {new_router["firmware"]}')
 
+    result["vpn"] = _vpn_changes(old.get("vpn"), new.get("vpn"))
+
     added, removed, first = _findings_diff(old, new, pairs, tested_old, tested_new)
     result["findings_added"], result["findings_removed"] = added, removed
     result["checklist"] = cl_mod.compare(old.get("checklist"), new.get("checklist"))
@@ -303,7 +328,7 @@ def compare(old: dict, new: dict, tested_old: set[int] | None = None, tested_new
 
     result["total"] = (len(result["new"]) + len(result["gone"]) + len(result["changed"]) + len(result["online"])
                        + len(result["offline"]) + result["private"]["new"] + result["private"]["gone"]
-                       + len(result["forwards_added"]) + len(result["forwards_removed"]) + len(result["router"])
+                       + len(result["forwards_added"]) + len(result["forwards_removed"]) + len(result["router"]) + len(result["vpn"])
                        + len(added) + len(removed))
     if result["checklist"]:
         result["total"] += len(result["checklist"]["better"]) + len(result["checklist"]["worse"])
@@ -320,5 +345,7 @@ def summary(changes: dict) -> str:
     cl = changes.get("checklist")
     if cl and cl["old"] != cl["new"]:
         parts.append(f'порядок в сети {cl["old"]} → {cl["new"]}')
+    if changes.get("vpn"):
+        parts.append(f'VPN изменений {len(changes["vpn"])}')
     other = f' ВНИМАНИЕ: срезы разных сетей — {changes["other_network"]}.' if changes.get("other_network") else ""
     return f'С прошлого среза ({changes["baseline"]}): ' + ", ".join(parts) + other

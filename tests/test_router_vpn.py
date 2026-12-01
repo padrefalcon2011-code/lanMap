@@ -458,6 +458,47 @@ class PollTest(unittest.TestCase):
             with self.assertRaises(keenetic.KeeneticError):
                 keenetic.vpn_poll(HOST)()
 
+    ROUTES = [{"destination": "0.0.0.0/0", "gateway": "198.51.100.1", "interface": "GigabitEthernet1",
+               "metric": 1000, "rejecting": False},
+              {"destination": "203.0.113.0/24", "gateway": "0.0.0.0", "interface": "Wireguard1", "metric": 10},
+              {"destination": "198.51.100.77/32", "interface": "Wireguard2", "rejecting": True},
+              {"destination": "not-a-net", "interface": "X"}, "junk"]
+    POLICY = {"Policy1": {"description": "VPN", "route4": {"route": [
+        {"destination": "0.0.0.0/0", "gateway": "0.0.0.0", "interface": "Wireguard1", "metric": 1000}]}},
+        "Broken": "junk"}
+    HOTSPOT = {"host": [{"mac": "00:00:5e:00:53:01", "policy": "Policy1"}, {"mac": "00:00:5e:00:53:02", "policy": ""}]}
+
+    def routes_client(self, policy=None):
+        r = responses({"Wireguard1": wg_iface()}, {"Wireguard1": wg_conf()})
+        r.update({"show/ip/route": self.ROUTES, "show/ip/policy": self.POLICY if policy is None else policy,
+                  "show/ip/hotspot": self.HOTSPOT})
+        return FakeClient(r)
+
+    def test_routes_tables_and_pc_policy(self):
+        client = self.routes_client()
+        with mock.patch.object(keenetic, "connect", return_value=client):
+            out = keenetic.vpn_poll(HOST).routes("00-00-5E-00-53-01")
+        self.assertEqual(out["policy"], "Policy1")
+        self.assertEqual([r["dest"] for r in out["main"]], ["0.0.0.0/0", "203.0.113.0/24"])  # rejecting и мусор — прочь
+        self.assertEqual(out["tables"]["Policy1"][0]["iface"], "Wireguard1")
+        self.assertNotIn("Broken", out["tables"])
+        self.assertNotIn("interface", client.paths)
+
+    def test_routes_default_policy_and_no_mac(self):
+        client = self.routes_client()
+        with mock.patch.object(keenetic, "connect", return_value=client):
+            poll = keenetic.vpn_poll(HOST)
+            self.assertIsNone(poll.routes("00:00:5E:00:53:02")["policy"])
+            self.assertIsNone(poll.routes()["policy"])
+        self.assertEqual(client.paths.count("show/ip/hotspot"), 1)  # без MAC клиентов не читаем
+
+    def test_routes_policy_404_is_not_fatal(self):
+        client = self.routes_client(policy=keenetic.KeeneticError("show/ip/policy: HTTP 404"))
+        with mock.patch.object(keenetic, "connect", return_value=client):
+            out = keenetic.vpn_poll(HOST).routes()
+        self.assertEqual(out["tables"], {})
+        self.assertEqual(len(out["main"]), 2)
+
     def test_conf_failure_is_not_fatal_in_poll(self):
         client = FakeClient(responses({"Wireguard1": wg_iface()}))
         client.responses["interface/Wireguard1/wireguard"] = keenetic.KeeneticError("x: HTTP 500")

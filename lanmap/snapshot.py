@@ -18,7 +18,7 @@ from lanmap.util import read_json
 
 # Этапы паспорта полноты (meta.passport, пишет scan.Passport) — в порядке среза
 STAGES = {
-    "discovery": "Поиск устройств", "arp": "MAC-адреса (ARP)", "ports": "Порты и ответы служб", "router": "Роутер",
+    "discovery": "Поиск устройств", "arp": "MAC-адреса (ARP)", "ports": "Порты и ответы служб", "router": "Роутер", "vpn": "VPN",
     "names": "Имена", "upnp": "UPnP-описания", "igd": "UPnP-пробросы у шлюза", "onvif": "Камеры (ONVIF)",
     "smb": "SMB", "windows": "Этот компьютер",
 }

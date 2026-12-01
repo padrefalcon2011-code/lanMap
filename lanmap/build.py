@@ -73,6 +73,8 @@ def make_model(snapshot: Path, reg: dict | None = None) -> dict:
         "igd": igd.normalize(read_json(snapshot / "raw" / "upnp_igd.json")),
         # Этот компьютер: то, что по сети не видно (клиент SMB1). В старых срезах файла нет — None
         "windows": read_json(snapshot / "raw" / "windows.json"),
+        # VPN на момент среза (в старых срезах файла нет — None: «нечем проверить», а не «VPN нет»)
+        "vpn": read_json(snapshot / "raw" / "vpn.json"),
         "devices": devs,
     }
     model["security"] = security.evaluate(model, snapshot, changes.tested_ports(snapshot))

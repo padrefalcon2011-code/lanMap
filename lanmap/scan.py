@@ -215,6 +215,19 @@ def run_scan(net: netinfo.LocalNet, ports: list[int] | None = None, quiet: bool 
     else:
         passport.add("router", "skipped", "у сети нет шлюза")
 
+    progress.step("VPN: туннели ПК и роутера (только чтение и точечные проверки)")
+    from lanmap import vpn as vpn_mod
+    vpn_raw, ok = passport.guard("vpn", lambda: vpn_mod.snapshot_raw(ctx.gateway))
+    if ok:
+        write_json(raw / "vpn.json", vpn_raw)
+        tunnels = vpn_raw.get("tunnels") or []
+        up = sum(1 for t in tunnels if t.get("state") == "up")
+        text = f"туннелей {len(tunnels)}, работают {up}"
+        if vpn_raw.get("router_error") and ctx.gateway:
+            passport.add("vpn", "partial", f"{text}; роутер не ответил: {vpn_raw['router_error']}")
+        else:
+            passport.add("vpn", "ok", text)
+
     progress.step("Имена (DNS, роутер, NetBIOS), UPnP-описания, ONVIF, SMB (и SMB1)")
     ips = sorted(candidates)
     f_names, f_smb, f_onvif, f_leak = [], [], [], []

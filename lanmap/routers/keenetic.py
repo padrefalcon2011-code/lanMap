@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 
 from lanmap import credentials
+from lanmap.util import norm_mac
 
 USER_AGENT = "LanMap (read-only)"
 FORWARD_KINDS = ("upnp", "static")  # какие пробросы модуль умеет читать (routers.normalize)
@@ -257,17 +258,68 @@ def vpn_poll(host: str):
         _read_wg_conf(client, ifaces, conf, {}, missing_only=True)
         return _vpn({"interfaces": ifaces, "vpn_conf": conf}, {})[0]
 
-    def poll() -> list[dict]:
+    def again(fn):
         nonlocal client
         try:
-            return once()
+            return fn()
         except KeeneticError as exc:
             if "HTTP 401" not in str(exc):
                 raise
             client = connect(host)
-            return once()
+            return fn()
 
+    def poll() -> list[dict]:
+        return again(once)
+
+    def routes(mac: str | None = None) -> dict:
+        """Куда роутер отправит адрес (для V3: «цель уходит в туннель?»): основная таблица (show/ip/route),
+        таблицы политик (show/ip/policy) и политика этого ПК по его MAC (поле policy клиента в show/ip/hotspot).
+        {"main": [{dest, iface, metric}], "tables": {политика: [...]}, "policy": имя или None (основная таблица)}."""
+        def read():
+            main = _routes(client.get(READS_ROUTES["route"]))
+            try:
+                pol = client.get(READS_ROUTES["policy"])
+            except KeeneticError as exc:
+                if "HTTP 401" in str(exc):
+                    raise
+                pol = {}
+            tables = {name: _routes(((v.get("route4") or {}).get("route")) if isinstance(v.get("route4"), dict)
+                                    else None)
+                      for name, v in (pol.items() if isinstance(pol, dict) else ()) if isinstance(v, dict)}
+            policy = None
+            if mac:
+                hosts = client.get(READS["hotspot"])
+                hosts = hosts.get("host") if isinstance(hosts, dict) else hosts
+                want = norm_mac(mac)
+                for h in _list(hosts):
+                    if isinstance(h, dict) and norm_mac(h.get("mac")) == want:
+                        policy = h.get("policy") or None
+                        break
+            return {"main": main, "tables": tables, "policy": policy}
+        return again(read)
+
+    poll.routes = routes
     return poll
+
+
+# Маршруты для проверки цели (V3). Проверено на живом роутере (KeeneticOS 5.1); принадлежность клиента к политике —
+# поле policy в show/ip/hotspot (пусто — политика по умолчанию, то есть основная таблица).
+READS_ROUTES = {"route": "show/ip/route", "policy": "show/ip/policy"}
+
+
+def _routes(rows) -> list[dict]:
+    """Строки таблицы маршрутов → [{dest "a.b.c.d/len", iface, metric}]; отвергающие (rejecting) — прочь."""
+    out = []
+    for r in _list(rows):
+        if not isinstance(r, dict) or r.get("rejecting") or not r.get("interface"):
+            continue
+        try:
+            dest = str(ipaddress.ip_network(str(r.get("destination")), strict=False))
+        except ValueError:
+            continue
+        metric = r.get("metric") if isinstance(r.get("metric"), int) and not isinstance(r.get("metric"), bool) else 0
+        out.append({"dest": dest, "iface": str(r["interface"]), "metric": metric})
+    return out
 
 
 def _vpn(data: dict, errors: dict) -> tuple[list[dict], list[str]]:

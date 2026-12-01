@@ -364,9 +364,67 @@ def pc_vpn_lines(pc: dict) -> str:
     return "\n".join(out)
 
 
+VPN_STATES = {"up": ("●", "работает"), "degraded": ("◐", "с перебоями"), "down": ("✗", "не работает"),
+              "idle": ("◌", "без трафика"), "off": ("○", "выключен"), "unknown": ("?", "нечем проверить")}
+NET_STATES = {"ok": "есть", "fail": "нет", "unknown": "нечем проверить"}
+
+
+def vpn_status_lines(report: dict) -> str:
+    """`vpn status`: состояние и причина по каждому туннелю. Без адресов и ключей."""
+    from lanmap import vpn
+    net = report.get("internet") or {}
+    head = [f"Интернет: {NET_STATES.get(net.get('internet'), '?')}"]
+    if report.get("router"):
+        head.append("роутер: " + ("на связи" if report["router"]["state"] == "up" else "недоступен"))
+    elif report.get("router_error"):
+        head.append(f"роутер: {report['router_error']}")
+    out = [" · ".join(head)]
+    tunnels = report.get("tunnels") or []
+    watched = [t for t in tunnels if t["watch"]]
+    if not tunnels:
+        out.append("VPN: туннелей не видно (ни на этом ПК, ни в роутере).")
+        return "\n".join(out)
+    live = [t for t in watched if t["state"] != "off"]
+    extra = [f"выключено {len(watched) - len(live)}"] if len(live) < len(watched) else []
+    extra += [f"не отслеживается {len(tunnels) - len(watched)}"] if len(watched) < len(tunnels) else []
+    out.append(f"VPN: работают {sum(t['state'] in ('up', 'degraded') for t in live)} из {len(live)}"
+               + (f" · {', '.join(extra)}" if extra else ""))
+    hint = False
+    for t in tunnels:
+        icon, word = VPN_STATES.get(t["state"], ("?", t["state"]))
+        if not t["watch"]:
+            icon, word = "·", f"не отслеж., {word}"
+        kind = t["kind"] or "вручную"
+        role = " · сервер" if t.get("role") == "server" else ""
+        label = f" «{t['label']}»" if t.get("label") else ""
+        out.append(f"  {icon} {word:16} {vpn.WHERE.get(t['where'], t['where']):8} {kind:10}{label}{role}")
+        why = t.get("diagnosis") or t.get("cause")
+        if why and t["state"] not in ("up", "off"):
+            out.append(f"      {why}")
+        if t.get("target_rtt_ms") is not None:
+            out.append(f"      цель отвечает: {t['target_rtt_ms']:.0f} мс")
+        hint = hint or (t["watch"] and t["state"] in ("idle", "up") and not t.get("target_set")
+                        and t.get("role") != "server")
+        for note in t.get("notes") or []:
+            if note != why:
+                out.append(f"      · {note}")
+        if t.get("carries_internet"):
+            out.append("      · через него идёт интернет этого ПК")
+    for source, text in (report.get("pc_errors") or {}).items():
+        out.append(f"  ! {PC_SOURCES.get(source, source)}: {text}")
+    if hint:
+        out.append("Совет: задай цель за VPN (адрес, который отвечает только через туннель) в data/vpn.json — "
+                   "тогда «работает» значит, что данные правда ходят.")
+    return "\n".join(out)
+
+
 def cmd_vpn(args) -> int:
-    """VPN этого ПК и роутера одним списком (только чтение)."""
+    """VPN этого ПК и роутера: list — что есть, status — работает ли (только чтение и точечные проверки)."""
     from lanmap import ops
+    if args.action == "status":
+        from lanmap import vpn
+        print(vpn_status_lines(vpn.status(args.host)))
+        return 0
     result = ops.vpn_list(args.host)
     print(pc_vpn_lines(result["pc"]))
     router = result["router"]
@@ -575,8 +633,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seconds", type=int, default=60)
     p.set_defaults(func=cmd_link)
 
-    p = sub.add_parser("vpn", help="VPN этого ПК и роутера: какие туннели есть и подняты ли (только чтение)")
-    p.add_argument("action", choices=["list"])
+    p = sub.add_parser("vpn", help="VPN этого ПК и роутера: list — какие туннели есть, status — работают ли и почему")
+    p.add_argument("action", choices=["list", "status"])
     p.add_argument("--host", help="адрес роутера (по умолчанию — шлюз)")
     p.set_defaults(func=cmd_vpn)
 

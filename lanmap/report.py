@@ -617,6 +617,7 @@ def _changes(model: dict) -> str:
     group("Закрытые пробросы",
           [_fw_row(f, by_ip, present, f'<span class="pc del">{icon("minus", "s")}</span>') for f in c["forwards_removed"]])
     group("Роутер", [f'<div class="crow">{icon("router", "s")}<span>{e(t)}</span></div>' for t in c["router"]])
+    group("VPN", [f'<div class="crow">{icon("shield", "s")}<span>{e(t)}</span></div>' for t in c.get("vpn") or []])
     offline_title = "Вышли из сети (роутер их помнит)" if c.get("has_router") else "Не ответили в этот раз"
     group(offline_title, [row(d, change_chip({"what": "offline", "text": "в прошлый раз отвечало, сейчас нет"}))
                           for d in c["offline"]])
