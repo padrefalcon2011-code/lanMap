@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LanMap — макет нового облика (D1, D2, V5)</title>
+<!-- Макет на выдуманных данных (адреса RFC 5737). Раскладка по мотивам Dashboard-Template (navin prakash, CC BY 4.0). -->
+<style>
+:root{
+  --bg:#f4f6fb; --panel:#ffffff; --side:#ffffff; --text:#1b2333; --muted:#5b6578; --line:#e3e7ef;
+  --accent:#4f6bed; --accent-soft:#e8ecfd;
+  --ok:#1f9d55; --ok-soft:#e3f6ea; --warn:#b7791f; --warn-soft:#fdf3dc; --bad:#d64545; --bad-soft:#fde8e8;
+  --off:#8a94a6; --off-soft:#eef0f4;
+  --radius:14px; --gap:16px; --shadow:0 1px 2px rgba(20,30,60,.06),0 4px 16px rgba(20,30,60,.06);
+  --font:100%;
+}
+[data-theme=dark]{
+  --bg:#0f1420; --panel:#171e2d; --side:#131926; --text:#e6eaf2; --muted:#9aa4b8; --line:#273047;
+  --accent:#7d93ff; --accent-soft:#222c4d;
+  --ok:#3ecf7f; --ok-soft:#14301f; --warn:#e8b14e; --warn-soft:#352a12; --bad:#ff7272; --bad-soft:#3a1b1e;
+  --off:#8792a8; --off-soft:#222a3a; --shadow:0 1px 2px rgba(0,0,0,.4),0 4px 16px rgba(0,0,0,.3);
+}
+*{box-sizing:border-box}
+html{font-size:var(--font)}
+body{margin:0;font:15px/1.45 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+button{font:inherit;color:inherit;cursor:pointer}
+.app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+.app.mini{grid-template-columns:72px 1fr}
+/* боковая панель */
+aside{background:var(--side);border-right:1px solid var(--line);padding:18px 12px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:4px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.15rem;padding:4px 10px 18px}
+.brand .logo{width:32px;height:32px;border-radius:10px;background:var(--accent);display:grid;place-items:center;color:#fff}
+.nav{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;border:0;background:none;text-align:left;color:var(--muted);width:100%}
+.nav:hover{background:var(--accent-soft);color:var(--text)}
+.nav.on{background:var(--accent);color:#fff}
+.nav svg{flex:none;width:20px;height:20px}
+.nav .badge{margin-left:auto;font-size:.75rem;padding:1px 8px;border-radius:99px;background:var(--bad);color:#fff}
+.nav.on .badge{background:#fff;color:var(--accent)}
+.mini .nav span,.mini .brand span,.mini .nav .badge{display:none}
+.side-foot{margin-top:auto}
+/* шапка */
+main{padding:20px 28px 40px;min-width:0}
+header{display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+header h1{font-size:1.5rem;margin:0}
+header .sub{color:var(--muted);font-size:.9rem}
+.tools{margin-left:auto;display:flex;gap:8px;align-items:center}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:7px 12px;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:var(--panel);padding:7px 11px}
+.seg button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+/* плитки-показатели */
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--gap);margin-bottom:var(--gap)}
+.kpi{background:var(--panel);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px;border:0;text-align:left;display:flex;flex-direction:column;gap:6px;transition:transform .15s}
+.kpi:hover{transform:translateY(-2px)}
+.kpi .top{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:.85rem}
+.ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center}
+.ico svg{width:20px;height:20px}
+.kpi .num{font-size:1.7rem;font-weight:700}
+.kpi .delta{font-size:.8rem;color:var(--muted)}
+.t-ok{background:var(--ok-soft);color:var(--ok)} .t-warn{background:var(--warn-soft);color:var(--warn)}
+.t-bad{background:var(--bad-soft);color:var(--bad)} .t-off{background:var(--off-soft);color:var(--off)}
+.t-acc{background:var(--accent-soft);color:var(--accent)}
+/* карточки */
+.grid2{display:grid;grid-template-columns:2fr 1fr;gap:var(--gap)}
+.card{background:var(--panel);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+.card h2{font-size:1.05rem;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.card h2 .right{margin-left:auto}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.85rem;color:var(--muted)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+svg text{fill:var(--muted);font-size:11px}
+.tip{position:fixed;pointer-events:none;background:var(--text);color:var(--bg);padding:6px 10px;border-radius:8px;font-size:.8rem;opacity:0;transition:opacity .1s}
+/* VPN */
+.tunnels{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:var(--gap)}
+.tun{background:var(--panel);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px;display:flex;flex-direction:column;gap:10px;border-left:5px solid var(--off)}
+.tun.up{border-left-color:var(--ok)} .tun.down{border-left-color:var(--bad)} .tun.degraded{border-left-color:var(--warn)}
+.tun .head{display:flex;gap:12px;align-items:center}
+.tun .state{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;flex:none}
+.tun .state svg{width:24px;height:24px}
+.tun .name{font-weight:650;font-size:1.05rem}
+.tun .meta{color:var(--muted);font-size:.82rem}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:.78rem;padding:2px 9px;border-radius:99px;background:var(--off-soft);color:var(--muted)}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.fact{background:var(--bg);border-radius:10px;padding:8px 10px}
+.fact b{display:block;font-size:1.05rem}
+.fact small{color:var(--muted);font-size:.75rem}
+.strip{display:flex;gap:2px;height:16px}
+.strip i{flex:1;border-radius:2px}
+.strip-legend{display:flex;justify-content:space-between;font-size:.72rem;color:var(--muted)}
+.diag{border-radius:10px;padding:10px 12px;font-size:.9rem;display:flex;gap:8px;align-items:flex-start}
+.diag svg{flex:none;width:18px;height:18px;margin-top:2px}
+.tun .acts{display:flex;gap:8px;margin-top:auto}
+.hint{display:flex;gap:10px;align-items:center;background:var(--accent-soft);color:var(--text);border-radius:var(--radius);padding:12px 16px;margin-bottom:var(--gap);font-size:.92rem}
+.hint svg{color:var(--accent);flex:none}
+section{display:none} section.on{display:block}
+/* окно настройки */
+dialog{border:0;border-radius:18px;padding:0;background:var(--panel);color:var(--text);box-shadow:0 20px 60px rgba(0,0,0,.35);width:min(460px,94vw)}
+dialog::backdrop{background:rgba(10,15,30,.45)}
+.dlg{padding:20px;display:flex;flex-direction:column;gap:14px}
+.dlg h3{margin:0;font-size:1.15rem}
+.field label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:4px}
+.field input,.field select{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+.row{display:flex;gap:10px}
+.row .field{flex:1}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.switch small{display:block;color:var(--muted)}
+.tg{width:44px;height:24px;border-radius:99px;background:var(--off-soft);border:1px solid var(--line);position:relative;flex:none}
+.tg::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--off);transition:left .15s}
+.tg.on{background:var(--accent)} .tg.on::after{left:22px;background:#fff}
+.cands{display:flex;gap:6px;flex-wrap:wrap}
+.cands button{border:1px dashed var(--accent);background:none;color:var(--accent);border-radius:99px;padding:2px 10px;font-size:.8rem}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;opacity:0;transition:opacity .2s}
+.spin{animation:spin 1s linear infinite} @keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* планшет и телефон */
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.grid2{grid-template-columns:1fr}}
+@media (max-width:720px){
+  .app,.app.mini{grid-template-columns:1fr}
+  aside{position:fixed;bottom:0;top:auto;height:auto;width:100%;flex-direction:row;padding:6px;z-index:5;border-right:0;border-top:1px solid var(--line);overflow-x:auto}
+  .brand,.side-foot,.nav span,.nav .badge{display:none}
+  .nav{justify-content:center;padding:10px}
+  main{padding:16px 14px 90px}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .facts{grid-template-columns:repeat(3,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+<aside>
+  <div class="brand"><div class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5l-5.5 5.5M12 11.5l5.5 5.5"/></svg></div><span>LanMap</span></div>
+  <button class="nav" data-go="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>Обзор</span></button>
+  <button class="nav" data-go="network"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5l-5.5 5.5M12 11.5l5.5 5.5"/></svg><span>Сеть</span></button>
+  <button class="nav" data-go="security"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span>Безопасность</span><em class="badge">2</em></button>
+  <button class="nav" data-go="vpn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg><span>VPN</span><em class="badge">1</em></button>
+  <button class="nav" data-go="internet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span>Интернет</span></button>
+  <button class="nav" data-go="changes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 0114-5l2 2M20 12a8 8 0 01-14 5l-2-2"/><path d="M20 4v5h-5M4 20v-5h5"/></svg><span>Изменения</span></button>
+  <button class="nav" data-go="doors"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="12" height="18" rx="1.5"/><circle cx="14.5" cy="12" r="1"/></svg><span>Двери из интернета</span></button>
+  <button class="nav" data-go="order"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>Порядок</span></button>
+  <button class="nav" data-go="journal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6M9 18h4"/></svg><span>Журнал</span></button>
+  <div class="side-foot"><button class="nav" id="collapse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 6l-6 6 6 6"/></svg><span>Свернуть</span></button></div>
+</aside>
+
+<main>
+<header>
+  <div><h1 id="title">Обзор</h1><div class="sub">Домашняя сеть · срез 2 ч назад · присмотр включён</div></div>
+  <div class="tools">
+    <button class="btn primary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 12a8 8 0 0114-5l2 2M20 4v5h-5"/></svg>Срез</button>
+    <div class="seg" aria-label="Размер шрифта"><button id="fminus" title="Мельче">A−</button><button id="fplus" title="Крупнее">A+</button></div>
+    <div class="seg" aria-label="Тема"><button data-theme-set="light" title="Светлая">☀</button><button data-theme-set="auto" title="Как в системе">◐</button><button data-theme-set="dark" title="Тёмная">☾</button></div>
+  </div>
+</header>
+
+<!-- ОБЗОР -->
+<section id="s-overview">
+  <div class="kpis">
+    <button class="kpi" data-go="network"><div class="top"><span class="ico t-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="9"/></svg></span>В сети</div><div class="num">34</div><div class="delta">▲ 2 с прошлого среза</div></button>
+    <button class="kpi" data-go="network"><div class="top"><span class="ico t-acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></span>Новые</div><div class="num">2</div><div class="delta">телефон, ТВ-приставка</div></button>
+    <button class="kpi" data-go="security"><div class="top"><span class="ico t-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg></span>Главная находка</div><div class="num" style="font-size:1.05rem">Камера отдаёт пароль</div><div class="delta">П1 · 1 устройство</div></button>
+    <button class="kpi" data-go="order"><div class="top"><span class="ico t-warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12l5 5L20 6"/></svg></span>Порядок</div><div class="num">6 <small style="font-size:1rem;color:var(--muted)">из 9</small></div><div class="delta">▲ 1 за неделю</div></button>
+    <button class="kpi" data-go="vpn"><div class="top"><span class="ico t-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></span>VPN</div><div class="num">2 <small style="font-size:1rem;color:var(--muted)">из 3</small></div><div class="delta">«Дания» не работает</div></button>
+    <button class="kpi" data-go="internet"><div class="top"><span class="ico t-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></span>Интернет за сутки</div><div class="num">99,8 %</div><div class="delta">1 обрыв, 3 мин · у провайдера</div></button>
+  </div>
+  <div class="grid2">
+    <div class="card">
+      <h2>Доступность за сутки <span class="right seg"><button class="on">24 ч</button><button>7 дней</button><button>срезы</button></span></h2>
+      <svg id="area" viewBox="0 0 640 220" width="100%" role="img" aria-label="Доступность интернета и VPN за 24 часа"></svg>
+      <div class="legend"><span><i class="dot" style="background:var(--accent)"></i>Интернет</span><span><i class="dot" style="background:var(--ok)"></i>VPN «Нидерланды»</span><span><i class="dot" style="background:var(--bad)"></i>VPN «Дания»</span></div>
+    </div>
+    <div class="card">
+      <h2>Устройства по типам</h2>
+      <svg id="donut" viewBox="0 0 200 200" width="70%" style="display:block;margin:0 auto" role="img" aria-label="Устройства по типам"></svg>
+      <div class="legend" id="donut-legend" style="margin-top:10px"></div>
+    </div>
+  </div>
+</section>
+
+<!-- VPN -->
+<section id="s-vpn">
+  <div class="kpis" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+    <div class="kpi"><div class="top"><span class="ico t-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12l5 5L20 6"/></svg></span>Работают</div><div class="num">2 <small style="font-size:1rem;color:var(--muted)">из 3</small></div></div>
+    <div class="kpi"><div class="top"><span class="ico t-bad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></span>Не работает</div><div class="num">1</div></div>
+    <div class="kpi"><div class="top"><span class="ico t-off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg></span>Выключены</div><div class="num">5</div></div>
+    <div class="kpi"><div class="top"><span class="ico t-acc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>Доступность за 7 дней</div><div class="num">97,4 %</div></div>
+  </div>
+  <div class="hint"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v.5M12 11v5"/></svg>
+    <span>У «Подключения по локальной сети» нет цели за VPN — LanMap судит только по самому туннелю. <a href="#" data-cfg="pc1">Задать цель</a></span></div>
+  <div class="tunnels" id="tunnels"></div>
+  <details style="margin-top:var(--gap)"><summary style="cursor:pointer;color:var(--muted)">Выключенные и неотслеживаемые (5)</summary>
+    <div class="tunnels" id="tunnels-off" style="margin-top:12px"></div></details>
+</section>
+
+<section id="s-other"><div class="card"><h2 id="other-title"></h2><p style="color:var(--muted)">В макете этот раздел не нарисован — в программе здесь будет то, что сейчас лежит в отчёте (карта, плитки, находки…).</p></div></section>
+</main>
+</div>
+
+<dialog id="cfg"><form method="dialog" class="dlg">
+  <h3 id="cfg-title">Настроить туннель</h3>
+  <div class="field"><label>Своё имя</label><input id="cfg-label"></div>
+  <div class="row">
+    <div class="field" style="flex:2"><label>Цель за VPN — адрес, который отвечает только через туннель</label><input id="cfg-target" placeholder="например, 192.0.2.10 или intranet.example.com"></div>
+    <div class="field"><label>Порт</label><input id="cfg-port" placeholder="ping"></div>
+  </div>
+  <div class="cands"><small style="color:var(--muted)">Подсказки:</small><button type="button" data-cand="198.51.100.1">198.51.100.1 · шлюз в туннеле</button><button type="button" data-cand="198.51.100.53">DNS провайдера VPN</button></div>
+  <div class="field"><label>Чувствительность</label><select id="cfg-sens"><option value="fast">Быстро — тревога после 2 неудач</option><option value="normal" selected>Обычно — после 3</option><option value="patient">Терпеливо — после 5</option></select></div>
+  <div class="switch"><div>Должен работать всегда<small>выключение тоже считается падением</small></div><button type="button" class="tg" id="tg-must"></button></div>
+  <div class="switch"><div>Уведомлять<small>«упал / поднялся» в трее Windows</small></div><button type="button" class="tg on" id="tg-notify"></button></div>
+  <div class="switch"><div>Следить<small>выключи для чужих и тестовых адаптеров</small></div><button type="button" class="tg on" id="tg-watch"></button></div>
+  <div class="row" style="justify-content:flex-end"><button class="btn" value="cancel">Отмена</button><button class="btn primary" value="ok" id="cfg-save">Сохранить</button></div>
+</form></dialog>
+<div class="tip" id="tip"></div><div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const IC={
+  up:'<path d="M4 12l5 5L20 6"/>', down:'<path d="M6 6l12 12M18 6L6 18"/>', degraded:'<path d="M12 4v10M12 18v.5"/>',
+  off:'<circle cx="12" cy="12" r="7"/>', router:'<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.5M11 16.5h.5M8 13l-2-7M16 13l2-7"/>',
+  pc:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>', check:'<path d="M4 12a8 8 0 0114-5l2 2M20 4v5h-5"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 8v.5M12 11v5"/>', ai:'<path d="M12 3l2.5 5.5L20 11l-5.5 2.5L12 19l-2.5-5.5L4 11l5.5-2.5z"/>'
+};
+const svg=(p,s=24)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2">${p}</svg>`;
+const T=[
+ {id:'nl',state:'up',name:'Нидерланды',where:'router',kind:'WireGuard · AmneziaWG',role:'клиент',since:'с 08:14 (6 ч)',hs:'12 с назад',traffic:'↓ 4,1 ГБ ↑ 340 МБ',rtt:'156 мс',avail:'99,9 %',target:true,strip:'g'},
+ {id:'dk',state:'down',name:'Дания',where:'router',kind:'WireGuard · AmneziaWG',role:'клиент',since:'с 11:02 (3 ч 12 мин)',hs:'не было',traffic:'↓ 0 Б ↑ 18 КБ',rtt:'—',avail:'41 %',target:false,strip:'r',
+  diag:'Сервер VPN в сети, но туннель не поднимается: ключ, срок подписки или провайдер мешает протоколу'},
+ {id:'pc1',state:'up',name:'Подключение по локальной сети',where:'pc',kind:'OpenVPN',role:'клиент',since:'с 09:40 (4 ч)',hs:'—',traffic:'↓ 1,4 ГБ ↑ 1,1 ГБ',rtt:'нет цели',avail:'100 %',target:false,strip:'g',note:'Цель не задана — проверка только по самому туннелю'}
+];
+const OFF=[['Амстердам','router','WireGuard'],['Ethernet 4','pc','OpenVPN'],['OpenVPN Connect DCO','pc','OpenVPN'],['Ethernet 3','pc','OpenVPN'],['Адаптер стороннего VPN','pc','OpenVPN']];
+const WORD={up:'работает',down:'не работает',degraded:'с перебоями',off:'выключен'};
+const TONE={up:'t-ok',down:'t-bad',degraded:'t-warn',off:'t-off'};
+function strip(kind){let h='';for(let i=0;i<48;i++){let c='var(--ok)';
+  if(kind==='r')c=i<20?'var(--ok)':'var(--bad)'; if(kind==='g'&&(i===31))c='var(--warn)'; if(i>45&&kind==='g')c='var(--ok)';
+  if(i===12)c='var(--off)'; h+=`<i style="background:${c}" title="${String(Math.floor(i/2)).padStart(2,'0')}:${i%2?'30':'00'}"></i>`}return h}
+function card(t){return `<article class="tun ${t.state}">
+  <div class="head"><div class="state ${TONE[t.state]}">${svg(IC[t.state])}</div>
+   <div><div class="name">${t.name}</div><div class="meta">${WORD[t.state]} ${t.since}</div></div></div>
+  <div class="chips"><span class="chip">${svg(IC[t.where],12)} ${t.where==='router'?'роутер':'этот ПК'}</span><span class="chip">${t.kind}</span><span class="chip">${t.role}</span>${t.target?'<span class="chip" style="color:var(--ok)">цель задана</span>':''}</div>
+  ${t.diag?`<div class="diag t-bad">${svg(IC.info,18)}<span>${t.diag}</span></div>`:''}
+  ${t.note?`<div class="diag t-acc">${svg(IC.info,18)}<span>${t.note}</span></div>`:''}
+  <div class="facts"><div class="fact"><small>Рукопожатие</small><b>${t.hs}</b></div><div class="fact"><small>До цели</small><b>${t.rtt}</b></div><div class="fact"><small>За 24 ч</small><b>${t.avail}</b></div></div>
+  <div><div class="strip">${strip(t.strip)}</div><div class="strip-legend"><span>00:00</span><span>12:00</span><span>сейчас</span></div></div>
+  <div class="meta">Трафик: ${t.traffic}</div>
+  <div class="acts"><button class="btn" data-check="${t.id}">${svg(IC.check,16)}Проверить сейчас</button><button class="btn" data-cfg="${t.id}">${svg(IC.gear,16)}Настроить</button><button class="btn" title="Разобрать с ИИ (без адресов и ключей)">${svg(IC.ai,16)}</button></div>
+ </article>`}
+$('#tunnels').innerHTML=T.map(card).join('');
+$('#tunnels-off').innerHTML=OFF.map(([n,w,k])=>`<article class="tun off"><div class="head"><div class="state t-off">${svg(IC.off)}</div><div><div class="name">${n}</div><div class="meta">${w==='router'?'роутер':'этот ПК'} · ${k} · не подключён</div></div></div><div class="acts"><button class="btn" data-cfg="x">${svg(IC.gear,16)}Настроить</button></div></article>`).join('');
+
+/* разделы: адрес после #, «Назад» работает */
+const TITLES={overview:'Обзор',network:'Сеть',security:'Безопасность',vpn:'VPN',internet:'Интернет',changes:'Изменения',doors:'Двери из интернета',order:'Порядок',journal:'Журнал присмотра'};
+function show(want){const id=want||(location.hash.slice(1)||'overview');const real=['overview','vpn'].includes(id);
+  $$('section').forEach(s=>s.classList.remove('on'));$(real?'#s-'+id:'#s-other').classList.add('on');
+  $('#other-title').textContent=TITLES[id]||'';$('#title').textContent=TITLES[id]||'Обзор';
+  $$('.nav[data-go]').forEach(b=>b.classList.toggle('on',b.dataset.go===id))}
+document.addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g){show(g.dataset.go);try{history.pushState(null,'','#'+g.dataset.go)}catch(_){}}});
+addEventListener('hashchange',()=>show());addEventListener('popstate',()=>show());show();
+$('#collapse').onclick=()=>$('#app').classList.toggle('mini');
+
+/* тема и шрифт — запоминаются в браузере */
+function theme(v){store.set('lanmap.theme',v);const dark=v==='dark'||(v==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme=dark?'dark':'light';$$('[data-theme-set]').forEach(b=>b.classList.toggle('on',b.dataset.themeSet===v))}
+$$('[data-theme-set]').forEach(b=>b.onclick=()=>theme(b.dataset.themeSet));theme(store.get('lanmap.theme')||'auto');
+let font=+(store.get('lanmap.font')||100);
+function setFont(v){font=Math.min(150,Math.max(87,v));document.documentElement.style.setProperty('--font',font+'%');store.set('lanmap.font',font)}
+$('#fminus').onclick=()=>setFont(font-10);$('#fplus').onclick=()=>setFont(font+10);setFont(font);
+
+/* график-область: чистый SVG, подсказка при наведении */
+(function(){const W=640,H=220,L=36,B=24,n=48;const series=[
+  {c:'var(--accent)',v:Array.from({length:n},(_,i)=>i===30?62:100)},
+  {c:'var(--ok)',v:Array.from({length:n},(_,i)=>i===12?null:(i===31?78:100))},
+  {c:'var(--bad)',v:Array.from({length:n},(_,i)=>i<22?100:0)}];
+  const x=i=>L+i*(W-L-8)/(n-1), y=v=>8+(100-v)*(H-B-8)/100;let g='';
+  [0,50,100].forEach(v=>g+=`<line x1="${L}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="4" y="${y(v)+4}">${v}%</text>`);
+  [0,12,24,36,47].forEach(i=>g+=`<text x="${x(i)-14}" y="${H-6}">${String(Math.floor(i/2)).padStart(2,'0')}:00</text>`);
+  series.forEach((s,k)=>{let d='';s.v.forEach((v,i)=>{if(v==null)return;d+=(d&&s.v[i-1]!=null?'L':'M')+x(i)+','+y(v)});
+    if(k===0)g+=`<path d="${d}L${x(n-1)},${y(0)}L${x(0)},${y(0)}Z" style="fill:var(--accent)" opacity=".12"/>`;
+    g+=`<path d="${d}" fill="none" style="stroke:${s.c}" stroke-width="2.2" stroke-linejoin="round"/>`});
+  g+=`<line id="hv" y1="8" y2="${H-B}" style="stroke:var(--muted)" stroke-dasharray="3 3" opacity="0"/>`;
+  const el=$('#area');el.innerHTML=g;const tip=$('#tip'),hv=el.querySelector('#hv');
+  el.onmousemove=e=>{const r=el.getBoundingClientRect();const px=(e.clientX-r.left)*W/r.width;const i=Math.max(0,Math.min(n-1,Math.round((px-L)/((W-L-8)/(n-1)))));
+    hv.setAttribute('x1',x(i));hv.setAttribute('x2',x(i));hv.setAttribute('opacity',1);
+    const t=String(Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00');
+    tip.innerHTML=`${t}<br>Интернет ${series[0].v[i]}%<br>Нидерланды ${series[1].v[i]??'не наблюдали'}${series[1].v[i]!=null?'%':''}<br>Дания ${series[2].v[i]}%`;
+    tip.style.left=e.clientX+12+'px';tip.style.top=e.clientY+12+'px';tip.style.opacity=1};
+  el.onmouseleave=()=>{tip.style.opacity=0;hv.setAttribute('opacity',0)}})();
+
+/* кольцо */
+(function(){const D=[['Компьютеры',8,'var(--accent)'],['Телефоны',9,'var(--ok)'],['Камеры',6,'var(--bad)'],['ТВ и колонки',5,'var(--warn)'],['Прочее',6,'var(--off)']];
+  const tot=D.reduce((a,d)=>a+d[1],0);let a0=-Math.PI/2,g='';const R=80,r=52,c=100;
+  D.forEach(([n,v,col])=>{const a1=a0+v/tot*2*Math.PI,big=a1-a0>Math.PI?1:0,P=(a,R)=>[c+R*Math.cos(a),c+R*Math.sin(a)];
+    const [x0,y0]=P(a0,R),[x1,y1]=P(a1,R),[x2,y2]=P(a1,r),[x3,y3]=P(a0,r);
+    g+=`<path d="M${x0},${y0}A${R},${R} 0 ${big} 1 ${x1},${y1}L${x2},${y2}A${r},${r} 0 ${big} 0 ${x3},${y3}Z" style="fill:${col}"><title>${n}: ${v}</title></path>`;a0=a1});
+  g+=`<text x="100" y="98" text-anchor="middle" style="font-size:26px;font-weight:700;fill:var(--text)">${tot}</text><text x="100" y="118" text-anchor="middle">устройств</text>`;
+  $('#donut').innerHTML=g;$('#donut-legend').innerHTML=D.map(([n,v,c])=>`<span><i class="dot" style="background:${c}"></i>${n} ${v}</span>`).join('')})();
+
+/* кнопки туннеля */
+const toast=m=>{const t=$('#toast');t.textContent=m;t.style.opacity=1;setTimeout(()=>t.style.opacity=0,2600)};
+document.addEventListener('click',e=>{
+  const c=e.target.closest('[data-check]');if(c){const s=c.querySelector('svg');s.classList.add('spin');c.disabled=true;
+    setTimeout(()=>{s.classList.remove('spin');c.disabled=false;toast(c.dataset.check==='dk'?'«Дания»: всё ещё не работает — сервер отвечает, рукопожатия нет':'Проверено: работает')},1400)}
+  const f=e.target.closest('[data-cfg]');if(f){e.preventDefault();const t=T.find(x=>x.id===f.dataset.cfg)||{name:'Туннель'};
+    $('#cfg-title').textContent='Настроить: '+t.name;$('#cfg-label').value=t.name;$('#cfg').showModal()}
+  const k=e.target.closest('[data-cand]');if(k){$('#cfg-target').value=k.dataset.cand}
+  const tg=e.target.closest('.tg');if(tg)tg.classList.toggle('on')});
+$('#cfg').addEventListener('close',()=>{if($('#cfg').returnValue==='ok')toast('Сохранено — проверка с новыми настройками уже идёт')});
+</script>
+</body>
+</html>
