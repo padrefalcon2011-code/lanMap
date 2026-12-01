@@ -1126,8 +1126,8 @@ class RawTest(unittest.TestCase):
     def test_only_whitelisted_fields(self):
         out = vpn.raw(self.report())
         for t in out["tunnels"]:
-            self.assertEqual(set(t), set(vpn.RAW_FIELDS))
-        self.assertEqual(set(out), {"tunnels", "router", "router_error", "internet", "pc_errors"})
+            self.assertEqual(set(t), set(vpn.RAW_FIELDS) | set(vpn.RAW_RENAMED.values()))
+        self.assertEqual(set(out), {"at", "tunnels", "router", "router_error", "internet", "pc_errors"})
         self.assertEqual(out["internet"], {"internet": "ok", "cause": None})
 
     def test_raw_is_json_serializable_and_keeps_state(self):
@@ -1137,7 +1137,7 @@ class RawTest(unittest.TestCase):
         self.assertEqual((t["id"], t["state"], t["label"], t["target_set"]), ("pc:wg:a", "up", "Дача", True))
 
     def test_empty_report(self):
-        self.assertEqual(vpn.raw({}), {"tunnels": [], "router": None, "router_error": None, "internet": None,
+        self.assertEqual(vpn.raw({}), {"at": None, "tunnels": [], "router": None, "router_error": None, "internet": None,
                                        "pc_errors": {}})
 
     def test_router_state_keeps_only_state_and_cause(self):

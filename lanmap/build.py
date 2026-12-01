@@ -16,6 +16,16 @@ GROUP_ORDER = ["Сеть", "Компьютеры", "Хранилища", "Кам
                "Умный дом", "Телефоны и планшеты", "Не опознаны", OFFLINE]
 
 
+def _vpn_settings() -> dict:
+    """Настройки VPN для показа; испорченный файл не роняет отчёт — раздел скажет, что не прочитано."""
+    from lanmap import vpn
+    from lanmap.util import UserError
+    try:
+        return vpn.load_settings()
+    except UserError as exc:
+        return {"tunnels": {}, "manual": [], "error": str(exc)}
+
+
 def _sort_key(dev: dict):
     group = dev["identity"]["group"]
     order = GROUP_ORDER.index(group) if group in GROUP_ORDER else len(GROUP_ORDER)
@@ -75,6 +85,8 @@ def make_model(snapshot: Path, reg: dict | None = None) -> dict:
         "windows": read_json(snapshot / "raw" / "windows.json"),
         # VPN на момент среза (в старых срезах файла нет — None: «нечем проверить», а не «VPN нет»)
         "vpn": read_json(snapshot / "raw" / "vpn.json"),
+        # текущие настройки владельца (data/vpn.json): своё имя, цель, «следить» — отчёт показывает их сразу
+        "vpn_settings": _vpn_settings(),
         "devices": devs,
     }
     model["security"] = security.evaluate(model, snapshot, changes.tested_ports(snapshot))

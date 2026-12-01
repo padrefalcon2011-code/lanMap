@@ -195,6 +195,46 @@ def router_test(host: str) -> list[dict]:
     return router_check(host)["rows"]
 
 
+def vpn_view(raw: dict | None, live: bool = False) -> dict:
+    """Раздел «VPN» по сырому итогу движка (raw/vpn.json или свежая проверка) с текущими настройками:
+    {"html" — содержимое #vpn, "kpi" — [класс, содержимое] плитки сводки или None, "badge" — счётчик панели}.
+    Подробности роутера (клиенты сервера, подсказки цели) — из модели последнего среза, если она есть."""
+    from lanmap import report_vpn, vpn
+    try:
+        model = dict(latest()[1])
+    except OpError:
+        model = {}
+    try:
+        settings = vpn.load_settings()
+    except UserError as exc:
+        settings = {"tunnels": {}, "manual": [], "error": str(exc)}
+    model.update(vpn=raw or {"tunnels": []}, vpn_settings=settings)
+    return {"html": report_vpn.body(model, live=live), "kpi": report_vpn.kpi(model),
+            "badge": report_vpn.nav_badge(model), "at": (raw or {}).get("at")}
+
+
+def vpn_check() -> dict:
+    """«Проверить сейчас»: один проход движка (как `vpn status`) → раздел для страницы. Только чтение и пробы Р1."""
+    from lanmap import vpn
+    return vpn_view(vpn.raw(vpn.status()), live=True)
+
+
+def vpn_set(tid: str, fields: dict) -> dict:
+    """«Настроить» туннель (data/vpn.json). Цель и сервер проверяет сторож Р1 (vpn.ui_endpoint)."""
+    from lanmap import vpn
+    return vpn.set_tunnel(tid, fields)
+
+
+def vpn_add(fields: dict) -> str:
+    from lanmap import vpn
+    return vpn.add_manual(fields)
+
+
+def vpn_remove(tid: str) -> None:
+    from lanmap import vpn
+    vpn.remove_manual(tid)
+
+
 def vpn_list(host: str | None = None) -> dict:
     """Туннели этого ПК и роутера одним списком (V2): {"pc": vpn_local.collect, "router": {tunnels, kinds, error}}.
     Роутер читается одним лёгким опросом (vpn_poll), только если вход в него сохранён."""

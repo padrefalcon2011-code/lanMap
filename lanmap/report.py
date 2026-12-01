@@ -17,6 +17,7 @@ from lanmap import aiparse as aiparse_mod
 from lanmap import askai as askai_mod
 from lanmap import forwards as fw_mod
 from lanmap import security as sec_mod
+from lanmap import report_vpn as vpn_ui
 from lanmap import share as share_mod
 from lanmap import snapshot as snapshot_mod
 from lanmap.recheck import SUPPORTED as RECHECKABLE
@@ -1104,6 +1105,9 @@ def _summary(model: dict) -> str:
     if cl:
         kpi("order", icon("check"), f'{cl["score"]} <small>из {cl["total"]}</small>', "порядок в сети",
             "good" if cl["score"] == cl["total"] else "")
+    vk = vpn_ui.kpi(model)
+    if vk:
+        cards.append(f'<button class="kpi {vk[0]}" data-kpi="vpn">{vk[1]}</button>')
     if fw_mod.upnp_known(model):
         fw = fw_mod.merged(model)
         kpi("doors", icon("globe"), str(len(fw)), _word(len(fw), ("дверь", "двери", "дверей")) + " из интернета",
@@ -1175,6 +1179,10 @@ def render(model: dict) -> str:
                if mapped else "")
 
     secs = [("overview", "grid", "Обзор", f"{_about(model)}{_summary(model)}", "")]
+    vpn_sec = ("vpn", "lock", "VPN", vpn_ui.section(model), vpn_ui.nav_badge(model)) if vpn_ui.has_section(model) else None
+    if vpn_sec and vpn_ui.first(model):
+        secs.append(vpn_sec)
+        vpn_sec = None
     network = f"""<div class="bar">
   <label class="search">{icon("search", "s")}<input id="q" type="search" placeholder="IP, MAC, имя, порт…" autocomplete="off"></label>
   <span class="seg quick" role="group" aria-label="Показать">
@@ -1216,6 +1224,8 @@ def render(model: dict) -> str:
             ("order", "check", "Порядок", _checklist(model), "")):
         if body:
             secs.append((key, ico, title, body, badge))
+    if vpn_sec:  # отслеживаемых туннелей нет — раздел в конце
+        secs.append(vpn_sec)
     nav = "".join(
         f'<a class="nav" href="#{k}" data-go="{k}" data-title="{e(t)}" aria-label="{e(t)}" title="{e(t)}">'
         f'{icon(ico)}<span>{e(t)}</span>{badge}</a>' for k, ico, t, _, badge in secs)

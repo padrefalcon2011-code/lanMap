@@ -180,7 +180,7 @@ class State:
         self.scan_lock = threading.Lock()
         self.scan = {"running": False, "stages": [], "error": None, "snapshot": None}
         self.stopping = False
-        self.jobs = {"oui": Job(), "probe": Job(), "link": Job()}
+        self.jobs = {"oui": Job(), "probe": Job(), "link": Job(), "vpn": Job()}
 
     def scan_status(self) -> dict:
         with self.scan_lock:
@@ -378,6 +378,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, self.state.jobs["probe"].status())
             if url.path == "/api/link":
                 return self._json(200, self.state.jobs["link"].status())
+            if url.path == "/api/vpn/check":
+                return self._json(200, self.state.jobs["vpn"].status())
             if url.path == "/api/router":
                 try:
                     return self._json(200, ops.router_status())
@@ -506,6 +508,12 @@ class Handler(BaseHTTPRequestHandler):
             if started:
                 job.update(ip=ip)
             return self._json(202 if started else 409, job.status())
+        if route == "/api/vpn/check":  # один проход движка VPN: чтение роутера и ПК, пробы целей через сторож Р1
+            if self.state.scan_status()["running"]:
+                return self._json(409, {"error": "Идёт срез — VPN проверится в нём же"})
+            job = self.state.jobs["vpn"]
+            started = job.start(ops.vpn_check)
+            return self._json(202 if started else 409, job.status())
         if route == "/api/ipcheck":  # только читает сеть, отчёт не пересобирает
             try:
                 return self._json(200, {"ok": True, **ops.ip_check(self._str(body, "ip"))})
@@ -514,7 +522,9 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._json(500, {"error": f"Ошибка LanMap ({exc.__class__.__name__})"})
         action = {"/api/sign": self._sign, "/api/finding": self._finding, "/api/check": self._check,
-                  "/api/recheck": self._recheck, "/api/ai/apply": self._ai_apply}.get(route)
+                  "/api/recheck": self._recheck, "/api/ai/apply": self._ai_apply,
+                  "/api/vpn/settings": self._vpn_settings, "/api/vpn/add": self._vpn_add,
+                  "/api/vpn/remove": self._vpn_remove}.get(route)
         if not action:
             return self._json(404, {"error": "не найдено"})
         if self.state.scan_status()["running"]:
@@ -640,6 +650,25 @@ class Handler(BaseHTTPRequestHandler):
         """Перепроверка находки по сети (только чтение, своя подсеть): несколько секунд."""
         done = ops.recheck(self._str(body, "check"), self._str(body, "key"))
         return {"results": [{"result": r["result"], "detail": r["detail"]} for r in done]}
+
+    def _vpn_fields(self, body: dict) -> dict:
+        fields = body.get("fields")
+        if not isinstance(fields, dict):
+            raise ops.OpError("Нет настроек туннеля")
+        return fields
+
+    def _vpn_settings(self, body: dict) -> dict:
+        """«Настроить» туннель: data/vpn.json, отчёт пересобирается (имя, цель — сразу на странице)."""
+        tid = self._str(body, "id")
+        ops.vpn_set(tid, self._vpn_fields(body))
+        return {"id": tid}
+
+    def _vpn_add(self, body: dict) -> dict:
+        return {"id": ops.vpn_add(self._vpn_fields(body))}
+
+    def _vpn_remove(self, body: dict) -> dict:
+        ops.vpn_remove(self._str(body, "id"))
+        return {}
 
     def _check(self, body: dict) -> dict:
         entry = ops.set_check(self._str(body, "code"), self._str(body, "status"), self._str(body, "note", required=False))

@@ -670,6 +670,65 @@ margin:0 -14px;padding:12px 14px;border-bottom:1px solid var(--line)}
 @media (min-width:1340px){body.v-map.drawer .wrap{padding-right:490px}}
 @media (max-width:1024px){body.v-map .tile.open .tdetail{top:auto;left:0;right:0;bottom:0;width:auto;max-height:75vh;border-radius:16px 16px 0 0}}
 @media (max-width:700px){.segs{grid-template-columns:1fr;border-top:0;padding-top:6px}.nodes{grid-template-columns:1fr}}
+/* VPN (V5): карточки туннелей; классы vt-* — свои, не пересекаются с плитками и картой */
+.vt-bar{margin:0 0 12px}.vt-kpis{margin:0 0 10px}
+.vt-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vt-stamp{font-size:.75rem;color:var(--muted)}.vt-tools .spacer{flex:1}
+.vt-hint{display:flex;gap:10px;align-items:flex-start;background:var(--accent-soft);color:var(--fg);border-radius:var(--radius);
+ padding:10px 14px;margin:0 0 12px;font-size:.875rem}
+.vt-hint svg.i{color:var(--accent);flex:none;margin-top:2px}
+.vt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr));gap:12px;align-items:start}
+.vt{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--off);border-radius:var(--radius);
+ box-shadow:var(--shadow);padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.vt.up{border-left-color:var(--good)}.vt.down{border-left-color:var(--crit)}.vt.degraded{border-left-color:var(--warn)}
+.vt.compact{box-shadow:none;padding:10px 12px;gap:8px}
+.vt-head{display:flex;gap:12px;align-items:center;min-width:0}
+.vt-st{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;flex:none;background:var(--chip);color:var(--muted)}
+.vt-st svg.i{width:24px;height:24px}
+.vt.compact .vt-st{width:36px;height:36px;border-radius:var(--radius-s)}.vt.compact .vt-st svg.i{width:20px;height:20px}
+.vt.up .vt-st{background:var(--good-soft);color:var(--good)}.vt.down .vt-st{background:var(--crit-soft);color:var(--crit)}
+.vt.degraded .vt-st{background:var(--warn-soft);color:var(--warn-text)}
+.vt-who{min-width:0}
+.vt-name{font-weight:650;font-size:1.0625rem;overflow-wrap:anywhere}.vt.compact .vt-name{font-size:.9375rem}
+.vt-meta{color:var(--muted);font-size:.8125rem}
+.vt-chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.vt-chip{display:inline-flex;align-items:center;gap:4px;font-size:.75rem;padding:2px 9px;border-radius:99px;background:var(--chip);color:var(--muted)}
+.vt-chip svg.i{width:14px;height:14px}
+.vt-chip.good{background:var(--good-soft);color:var(--good)}.vt-chip.crit{background:var(--crit-soft);color:var(--crit)}
+.vt-msg{display:flex;gap:8px;align-items:flex-start;border-radius:var(--radius-s);padding:8px 10px;font-size:.875rem;background:var(--chip);color:var(--fg)}
+.vt-msg svg.i{flex:none;margin-top:2px;color:var(--muted)}
+.vt-msg.crit{background:var(--crit-soft)}.vt-msg.crit svg.i{color:var(--crit)}
+.vt-msg.warn{background:var(--warn-soft)}.vt-msg.warn svg.i{color:var(--warn-text)}
+.vt-msg.info{background:var(--accent-soft)}.vt-msg.info svg.i{color:var(--accent)}
+.vt-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.vt-fact{background:var(--bg);border-radius:var(--radius-s);padding:7px 10px;min-width:0}
+.vt-fact small{display:block;color:var(--muted);font-size:.75rem}
+.vt-fact b{display:block;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vt-strip{display:flex;gap:2px;height:14px}.vt-strip i{flex:1;border-radius:2px;background:var(--chip)}
+.vt-strip i.g{background:var(--good)}.vt-strip i.r{background:var(--crit)}.vt-strip i.y{background:var(--warn)}
+.vt-sl{display:flex;justify-content:space-between;font-size:.6875rem;color:var(--muted);margin-top:2px}
+.vt-peers>summary{cursor:pointer;display:flex;align-items:center;gap:6px;font-size:.8125rem;color:var(--accent)}
+.vt-peers ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;font-size:.8125rem}
+.vt-peers li{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.vt-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+.vt.busy .vt-st svg.i,.sbtn.busy svg.i{animation:spin 1s linear infinite}
+.vt-more{margin-top:14px}
+.vt-more>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-weight:600;padding:8px 10px;
+ border-radius:var(--radius-s);background:var(--chip);margin-bottom:10px}
+.vt-more>summary::-webkit-details-marker{display:none}
+.vt-more>summary .n{color:var(--muted);font-weight:500}
+.vt-more>summary .chev{transition:transform .15s}.vt-more:not([open])>summary .chev{transform:rotate(-90deg)}
+/* окно «Настроить туннель» */
+.vtf{display:grid;gap:10px}
+.vtf label.f{display:grid;gap:4px;font-size:.8125rem;color:var(--muted)}
+.vtf input[type=text],.vtf select{font:inherit;font-size:.875rem;padding:8px 10px;border-radius:var(--radius-s);border:1px solid var(--line);
+ background:var(--card);color:var(--fg);min-width:0}
+.vtf .row{display:grid;grid-template-columns:1fr 110px;gap:8px}
+.vtf .tg{display:flex;gap:10px;align-items:flex-start;font-size:.875rem;color:var(--fg)}
+.vtf .tg input{margin-top:3px;width:18px;height:18px;accent-color:var(--accent)}
+.vtf .tg small{display:block;color:var(--muted);font-size:.75rem}
+.vtf .cands{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:.75rem;color:var(--muted)}
+.vtf .err{color:var(--crit);font-size:.8125rem;min-height:1em}.vtf .spacer{flex:1}
 """
 
 JS = r"""
@@ -1160,6 +1219,87 @@ if(L){
   const bye=document.createElement('div');bye.className='bye';
   bye.innerHTML=`<div>${ico('power')}<b>LanMap выключен</b><span class="muted">Эту вкладку можно закрыть. Запустить снова — LanMap.bat</span></div>`;
   document.body.appendChild(bye);setTimeout(()=>window.close(),300);});
+
+ // VPN (V5): «Проверить сейчас» — один проход движка в фоне (/api/vpn/check), раздел приходит готовым HTML
+ // (ops.vpn_check → report_vpn.body), поэтому кнопки внутри #vpn — через делегирование. «Настроить» и «Добавить
+ // вручную» — окно → data/vpn.json → отчёт пересобран → перезагрузка, затем сразу проверка
+ const vbox=$('#vpn');
+ if(vbox){
+  const vst=(t,bad)=>{const s=$('#vpnst');if(s){s.className='scanst'+(bad?' crit':'');s.textContent=t||'';s.title=t||'';}};
+  const vBusy=on=>$$('[data-vpncheck]',vbox).forEach(b=>{b.classList.toggle('busy',on);b.disabled=on;});
+  function vApply(r){if(!r||!r.html)return;vbox.innerHTML=r.html;
+   const k=$('[data-kpi="vpn"]');if(k&&r.kpi){k.className='kpi '+r.kpi[0];k.innerHTML=r.kpi[1];}
+   const n=$('.nav[data-go="vpn"]');if(n){const o=$('em.nb',n);if(o)o.outerHTML='';if(r.badge)n.insertAdjacentHTML('beforeend',r.badge);}}
+  async function vTick(){let j;
+   try{j=await (await fetch('/api/vpn/check',{headers:{'X-LanMap-Token':L.token}})).json();}
+   catch(e){vBusy(false);vst('Сервер LanMap не отвечает',true);return;}
+   if(j.running){setTimeout(vTick,1000);return;}
+   vBusy(false);if(j.error){vst(j.error,true);return;}vApply(j.result);}
+  async function vCheck(){vBusy(true);vst('проверяю туннели…');let r,j={};
+   try{r=await fetch('/api/vpn/check',{method:'POST',headers:{'Content-Type':'application/json','X-LanMap-Token':L.token},body:'{}'});
+    j=await r.json().catch(()=>({}));}
+   catch(e){vBusy(false);vst('Сервер LanMap не отвечает',true);return;}
+   // 409 «уже идёт» — просто ждём ту проверку
+   if(!r.ok&&!(r.status===409&&j.running)){vBusy(false);vst(j.error||('ошибка '+r.status),true);return;}
+   setTimeout(vTick,1000);}
+  // проверка, сделанная раньше в этом окне сервера, новее среза — показать её
+  (async()=>{let again=null;try{again=sessionStorage.getItem('lanmap.vpncheck');sessionStorage.setItem('lanmap.vpncheck','');}catch(e){}
+   if(again){go('vpn');vCheck();return;}
+   try{const j=await (await fetch('/api/vpn/check',{headers:{'X-LanMap-Token':L.token}})).json();
+    if(j.running){vBusy(true);vst('проверяю туннели…');setTimeout(vTick,1000);}
+    else if(j.result&&!j.error)vApply(j.result);}catch(e){}})();
+
+  let vdlg=null;
+  const NEW={id:'',name:'',label:'',default:'',target:'',port:'',server:'',server_port:'',sensitivity:'normal',
+   watch:true,must_be_up:false,notify:true,manual:true,cands:[]};
+  function vDialog(src){const add=!src,d=src||NEW;
+   if(!vdlg){vdlg=document.createElement('dialog');vdlg.className='setupdlg';vdlg.setAttribute('aria-labelledby','vt-h');
+    document.body.appendChild(vdlg);vdlg.addEventListener('click',ev=>{if(ev.target===vdlg)vdlg.close();});}
+   const opt=(v,t)=>`<option value="${v}"${d.sensitivity===v?' selected':''}>${t}</option>`;
+   const tg=(n,t,sub,on)=>`<label class="tg"><input type="checkbox" name="${n}"${on?' checked':''}><span>${t}<small>${sub}</small></span></label>`;
+   const inp=(n,v,ph,max,num)=>`<input type="text" name="${n}" maxlength="${max}" value="${esc(v)}" placeholder="${esc(ph)}"${num?' inputmode="numeric"':''} autocomplete="off">`;
+   const cands=(d.cands||[]).map(c=>`<button type="button" class="act" data-cand="${esc(c.host)}" title="${esc(c.why)}">${esc(c.host)}</button>`).join('');
+   vdlg.innerHTML=`<div class="dh"><h2 id="vt-h">${ico(add?'plus':'gear')}${add?'Добавить туннель вручную':'Настроить: '+esc(d.name)}</h2>
+    <button class="iconbtn" type="button" data-close aria-label="Закрыть">${ico('x')}</button></div>
+    <form class="setup vtf" novalidate>
+     ${add?'<p class="muted">Для роутера без модуля LanMap: LanMap будет проверять цель за VPN и, если задан, сам сервер.</p>':''}
+     <label class="f">Своё имя${inp('label',d.label,d.default||'например, Офис',60)}</label>
+     <div class="row"><label class="f">Цель за VPN — адрес, который отвечает только через туннель${inp('target',d.target,'например, 192.0.2.10 или intranet.example',253)}</label>
+      <label class="f">Порт${inp('port',d.port,'ping',5,1)}</label></div>
+     ${cands?`<div class="cands">Подсказка: ${cands}<span>— сама LanMap её не включает</span></div>`:''}
+     ${d.manual?`<div class="row"><label class="f">Сервер VPN — по желанию: отвечает ли он${inp('server',d.server,'адрес или имя сервера',253)}</label>
+      <label class="f">Порт${inp('server_port',d.server_port,'ping',5,1)}</label></div>`:''}
+     <label class="f">Чувствительность<select name="sensitivity">${opt('fast','Быстро — тревога после 2 неудач подряд')}${opt('normal','Обычно — после 3')}${opt('patient','Терпеливо — после 5')}</select></label>
+     ${tg('watch','Следить','выключи для чужих и тестовых адаптеров',d.watch)}
+     ${tg('must_be_up','Должен работать всегда','выключение тоже считается падением',d.must_be_up)}
+     ${tg('notify','Уведомлять','«упал / поднялся» в трее Windows — когда включён присмотр',d.notify)}
+     <div class="err" role="alert"></div>
+     <div class="lv">${d.manual&&!add?`<button type="button" class="sbtn" data-del>${ico('x')}<span>Удалить туннель</span></button>`:''}
+      <span class="spacer"></span><button type="button" class="sbtn" data-close>Отмена</button>
+      <button type="submit" class="sbtn save">${ico('check')}<span>Сохранить</span></button></div>
+    </form>`;
+   const f=$('form',vdlg),err=$('.err',vdlg),v=n=>{const x=f.elements[n];return x?x.value.trim():'';};
+   $$('[data-close]',vdlg).forEach(b=>b.addEventListener('click',()=>vdlg.close()));
+   $$('[data-cand]',vdlg).forEach(b=>b.addEventListener('click',()=>{f.elements.target.value=b.dataset.cand;f.elements.target.focus();}));
+   const done=()=>{try{sessionStorage.setItem('lanmap.vpncheck','1')}catch(e){}vdlg.close();
+    try{history.replaceState(null,'','#vpn')}catch(e){}location.reload();};
+   const del=$('[data-del]',vdlg);
+   if(del)del.addEventListener('click',async()=>{if(!confirm('Убрать ручной туннель «'+d.name+'» из списка LanMap?'))return;
+    try{await api('/api/vpn/remove',{id:d.id},del);done();}catch(e){err.textContent=e.message;}});
+   f.addEventListener('submit',async ev=>{ev.preventDefault();err.textContent='';
+    const fields={label:v('label'),target:{host:v('target'),port:v('port')},sensitivity:v('sensitivity'),
+     watch:f.elements.watch.checked,must_be_up:f.elements.must_be_up.checked,notify:f.elements.notify.checked};
+    if(d.manual)fields.server={host:v('server'),port:v('server_port')};
+    if(d.manual&&!fields.target.host){err.textContent='Нужна цель за VPN: по ней LanMap и судит';f.elements.target.focus();return;}
+    try{await api(add?'/api/vpn/add':'/api/vpn/settings',add?{fields}:{id:d.id,fields},$('.save',vdlg));done();}
+    catch(e){err.textContent=e.message;}});
+   vdlg.showModal();f.elements.label.focus();}
+  document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-vpncheck],[data-vpncfg],[data-vpnadd]');
+   if(!b)return;
+   if(b.dataset.vpncheck!==undefined){if(!b.disabled)vCheck();}
+   else if(b.dataset.vpncfg)vDialog(JSON.parse(b.dataset.vpncfg));
+   else vDialog(null);});
+ }
 
  // вернуть прокрутку и раскрыть то, с чем работали
  let bk=null;try{bk=JSON.parse(sessionStorage.getItem('lanmap.back')||'null');sessionStorage.removeItem('lanmap.back');}catch(e){}

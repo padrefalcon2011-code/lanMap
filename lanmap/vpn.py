@@ -162,7 +162,11 @@ def _tunnel_cfg(item, what: str) -> dict:
 def load_settings(path: Path | None = None) -> dict:
     """data/vpn.json → {"tunnels": {id: cfg}, "manual": [{id, label, target, server, …cfg}]}. Нет файла — пусто.
     cfg: watch (нет ключа — по умолчанию: знакомые туннели — да), must_be_up, notify, sensitivity, label, target."""
-    data = read_state(path or settings_path(), {})
+    return parse_settings(read_state(path or settings_path(), {}))
+
+
+def parse_settings(data) -> dict:
+    """Проверка содержимого data/vpn.json (общая для чтения и записи из интерфейса)."""
     if not isinstance(data, dict):
         raise UserError("vpn.json: ожидается объект JSON")
     tunnels = data.get("tunnels", {})
@@ -198,6 +202,149 @@ def config_for(t: dict, settings: dict) -> dict:
     return {"watch": watch, "must_be_up": cfg.get("must_be_up", False), "notify": cfg.get("notify", True),
             "sensitivity": cfg.get("sensitivity", "normal"), "label": cfg.get("label"),
             "target": cfg.get("target"), "server": cfg.get("server")}
+
+
+# --- запись настроек из интерфейса (V5) ----------------------------------------------------------------------
+
+LABEL_MAX = 60
+
+
+def ui_endpoint(host, port, what: str) -> dict | None:
+    """Ввод владельца «адрес + порт» → {"host", "port"}; пустой адрес — None, пустой порт — ICMP.
+    Адрес — один IP или имя хоста; диапазоны, групповые и служебные адреса — отказ (сторож Р1)."""
+    if host is None or (isinstance(host, str) and not host.strip()):
+        return None
+    if not isinstance(host, str) or len(host) > 253:
+        raise UserError(f"{what}: адрес или имя хоста")
+    text = host.strip()
+    try:
+        text = str(probe.parse_target(text))
+    except probe.Denied as exc:
+        # «192.0.2.1-9» — формально имя хоста, а по смыслу диапазон: отказ
+        if not probe.valid_hostname(text) or not text.strip(".0123456789-"):
+            raise UserError(f"{what}: {exc}") from None
+        text = text.rstrip(".").lower()
+    if port in (None, ""):
+        port = None
+    else:
+        try:
+            port = probe.parse_port(int(port) if isinstance(port, str) and port.strip().isdigit() else port)
+        except probe.Denied:
+            raise UserError(f"{what}: порт — число 1–65535 или пусто (тогда ping)") from None
+    return {"host": text, "port": port}
+
+
+def _ui_cfg(fields: dict) -> dict:
+    """Поля окна «Настроить» → запись туннеля для data/vpn.json (только известные ключи)."""
+    if not isinstance(fields, dict):
+        raise UserError("Настройки туннеля — объект JSON")
+    out = {}
+    for key in ("watch", "must_be_up", "notify"):
+        if key in fields:
+            if type(fields[key]) is not bool:
+                raise UserError(f"{key}: true или false")
+            out[key] = fields[key]
+    if "sensitivity" in fields:
+        if fields["sensitivity"] not in SENSITIVITY:
+            raise UserError("Чувствительность: " + ", ".join(SENSITIVITY))
+        out["sensitivity"] = fields["sensitivity"]
+    if "label" in fields:
+        label = fields["label"]
+        if label is not None and not isinstance(label, str):
+            raise UserError("Своё имя — строка")
+        label = " ".join((label or "").split())[:LABEL_MAX]
+        if label:
+            out["label"] = label
+    if "target" in fields:
+        t = fields["target"] or {}
+        if not isinstance(t, dict):
+            raise UserError("Цель — {host, port}")
+        target = ui_endpoint(t.get("host"), t.get("port"), "Цель за VPN")
+        if target:
+            out["target"] = target
+    return out
+
+
+def _ui_server(value) -> dict | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise UserError("Сервер VPN — {host, port}")
+    return ui_endpoint(value.get("host"), value.get("port"), "Сервер VPN")
+
+
+def _manual_list(data: dict) -> list:
+    """Ручные туннели с явными id: без id load_settings даёт manual:<номер>, и удаление сдвинуло бы номера."""
+    manual = data.get("manual") if isinstance(data.get("manual"), list) else []
+    return [{**m, "id": m.get("id") or f"manual:{n}"} if isinstance(m, dict) else m for n, m in enumerate(manual, 1)]
+
+
+def _save(data: dict, path: Path | None) -> dict:
+    parse_settings(data)  # та же проверка, что при чтении: испорченное не записываем
+    write_json(path or settings_path(), data)
+    return data
+
+
+def set_tunnel(tid: str, fields: dict, path: Path | None = None) -> dict:
+    """«Настроить» туннель: записывает его настройки целиком (поля, которых нет в fields, сбрасываются).
+    Ручной туннель (manual:…) — правится в списке manual, цель у него обязательна."""
+    if not isinstance(tid, str) or not tid.startswith(("router:", "pc:", "manual:")) or len(tid) > 200:
+        raise UserError("Неизвестный туннель")
+    data = read_state(path or settings_path(), {})
+    if not isinstance(data, dict):
+        raise UserError("vpn.json: ожидается объект JSON")
+    cfg = _ui_cfg(fields)
+    if tid.startswith("manual:"):
+        manual = _manual_list(data)
+        n = next((i for i, m in enumerate(manual) if isinstance(m, dict) and m["id"] == tid), None)
+        if n is None:
+            raise UserError("Такого ручного туннеля нет — обнови страницу")
+        if not cfg.get("target"):
+            raise UserError("У ручного туннеля нужна цель за VPN: по ней LanMap и судит")
+        server = _ui_server(fields["server"]) if "server" in fields else manual[n].get("server")
+        manual[n] = {"id": tid, **cfg, **({"server": server} if server else {})}
+        data["manual"] = manual
+    else:
+        tunnels = data.get("tunnels") if isinstance(data.get("tunnels"), dict) else {}
+        tunnels[tid] = cfg
+        data["tunnels"] = tunnels
+    _save(data, path)
+    return cfg
+
+
+def add_manual(fields: dict, path: Path | None = None) -> str:
+    """«Добавить туннель вручную» (роутер без модуля): своё имя, цель (обязательна), сервер по желанию."""
+    data = read_state(path or settings_path(), {})
+    if not isinstance(data, dict):
+        raise UserError("vpn.json: ожидается объект JSON")
+    manual = _manual_list(data)
+    if len(manual) >= MAX_MANUAL:
+        raise UserError(f"Ручных туннелей уже {MAX_MANUAL} — больше нельзя")
+    cfg = _ui_cfg(fields)
+    if not cfg.get("target"):
+        raise UserError("Нужна цель за VPN — адрес, который отвечает только через туннель")
+    server = _ui_server(fields.get("server"))
+    used = {m["id"] for m in manual if isinstance(m, dict)}
+    n = 1
+    while f"manual:{n}" in used:
+        n += 1
+    mid = f"manual:{n}"
+    manual.append({"id": mid, **cfg, **({"server": server} if server else {})})
+    data["manual"] = manual
+    _save(data, path)
+    return mid
+
+
+def remove_manual(mid: str, path: Path | None = None) -> None:
+    data = read_state(path or settings_path(), {})
+    if not isinstance(data, dict):
+        raise UserError("vpn.json: ожидается объект JSON")
+    manual = _manual_list(data)
+    rest = [m for m in manual if not (isinstance(m, dict) and m["id"] == mid)]
+    if len(rest) == len(manual):
+        raise UserError("Такого ручного туннеля нет — обнови страницу")
+    data["manual"] = rest
+    _save(data, path)
 
 
 # --- общий вид туннеля -----------------------------------------------------------------------------------------
@@ -744,7 +891,7 @@ class Engine:
                 state = step.state
                 if step.retry_in:
                     retries.append(step.retry_in)
-            out.append({**t, "label": cfg["label"] or t.get("label"), "watch": cfg["watch"],
+            out.append({**t, "label": cfg["label"] or t.get("label"), "src_label": t.get("label"), "watch": cfg["watch"],
                         "must_be_up": cfg["must_be_up"], "notify": cfg["notify"],
                         "target_set": bool(cfg.get("target")), "result": result, "state": state, "cause": cause,
                         "diagnosis": diagnosis, "notes": notes, "carries_internet": ev.carries,
@@ -847,12 +994,17 @@ def snapshot_raw(host: str | None = None) -> dict:
 
 RAW_FIELDS = ("id", "where", "kind", "role", "label", "confidence", "enabled", "link", "uptime_s", "handshake",
               "handshake_s", "peers", "peers_online", "rx", "tx", "default_route", "missing", "watch", "must_be_up",
-              "target_set", "result", "state", "cause", "diagnosis", "notes", "route", "carries_internet")
+              "target_set", "result", "state", "cause", "diagnosis", "notes", "route", "carries_internet",
+              "notify", "src_label")
+# поля под другим именем: в имени сырого поля не должно быть target/server (тест-сторож Р5 ловит адреса по имени)
+RAW_RENAMED = {"target_rtt_ms": "rtt_ms", "server_answers": "echo_ok"}
 
 
 def raw(report: dict) -> dict:
     """Отчёт движка → сырой файл среза: только поля из RAW_FIELDS. Адресов целей и серверов, ключей и отпечатков нет."""
-    return {"tunnels": [{k: t.get(k) for k in RAW_FIELDS} for t in report.get("tunnels") or []],
+    return {"at": report.get("at"),
+            "tunnels": [{**{k: t.get(k) for k in RAW_FIELDS}, **{new: t.get(old) for old, new in RAW_RENAMED.items()}}
+                        for t in report.get("tunnels") or []],
             "router": {k: v for k, v in (report.get("router") or {}).items() if k in ("state", "cause")} or None,
             "router_error": report.get("router_error"),
             "internet": {k: (report.get("internet") or {}).get(k) for k in ("internet", "cause")}
