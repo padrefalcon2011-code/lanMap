@@ -7,11 +7,12 @@ import hashlib
 import os
 import queue
 import threading
+import time
 import webbrowser
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from lanmap import internet, monitor, notify, server
+from lanmap import internet, monitor, notify, server, vpn_watch
 from lanmap.util import UserError
 
 WM_TRAY = 0x8001
@@ -26,6 +27,10 @@ NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETFOCUS, NIM_SETVERSION = range(5)
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 16
 CMD_REPORT, CMD_JOURNAL, CMD_PAUSE, CMD_QUIT = range(1, 5)
 ICON_PATH = Path(__file__).with_name("tray.ico")
+# значок по состоянию VPN (V4): обычный / жёлтый (перебои, нестабилен) / красный (не работает туннель с «уведомлять»)
+LEVEL_ICONS = {"ok": ICON_PATH, "warn": ICON_PATH.with_name("tray-warn.ico"),
+               "down": ICON_PATH.with_name("tray-down.ico")}
+LEVEL_EVERY = 2.0
 IMAGE_ICON = 1
 LR_LOADFROMFILE = 0x0010
 SM_CXSMICON, SM_CYSMICON = 49, 50
@@ -107,12 +112,16 @@ class Tray:
         self.dispatcher = notify.Dispatcher(self.events.put)
         self.watcher = monitor.Monitor(self.dispatcher.submit)
         internet.attach(self.watcher)
+        self.vpn = vpn_watch.attach(self.watcher)
         self.stopped = threading.Event()
         self.ready = threading.Event()
         self.error = None
         self.hwnd = None
         self.thread = threading.Thread(target=self._run, daemon=True, name="lanmap-tray")
         self.current_event = None
+        self.icons: dict[str, int] = {}
+        self.shown = ("ok", "")
+        self.level_at = 0.0
         self.taskbar_created = _register_message("TaskbarCreated")
         self.callback = WNDPROC(self._window_message)
 
@@ -147,6 +156,21 @@ class Tray:
         self.icon.title = items[0]["title"] if len(items) == 1 else f"События в сети · {len(items)}"
         self.icon.text = "Открыть журнал LanMap"
         self.icon.info_flags = 1  # NIIF_INFO
+        _notify_icon(NIM_MODIFY, c.byref(self.icon))
+
+    def _level(self, force: bool = False):
+        """Значок и подсказка по состоянию VPN: меняются, только когда сменились."""
+        try:
+            status = self.vpn.status()
+        except Exception:
+            return
+        want = (status.get("level") or "ok", vpn_watch.tip(status))
+        if want == self.shown and not force:
+            return
+        self.shown = want
+        self.icon.icon = self.icons.get(want[0]) or self.icons.get("ok") or self.icon.icon
+        self.icon.tip = want[1]
+        self.icon.flags = NIF_ICON | NIF_TIP
         _notify_icon(NIM_MODIFY, c.byref(self.icon))
 
     def _popup(self):
@@ -198,8 +222,13 @@ class Tray:
                     self._open(journal=True, event_id=self.current_event)
                 elif action == self.taskbar_created:
                     self._add_icon()
+                    self._level(force=True)
             if not self.events.empty():
                 self._announce(self.events.get_nowait())
+            now = time.monotonic()
+            if now - self.level_at >= LEVEL_EVERY:
+                self.level_at = now
+                self._level()
             self.stopped.wait(0.1)
 
     def start(self):
@@ -246,12 +275,13 @@ class Tray:
             cleanup.callback(setattr, self, "hwnd", None)
             _allow_message(hwnd, self.taskbar_created, 1, None)  # Explorer может быть без повышения прав.
             _allow_message(hwnd, WM_TRAY, 1, None)
-            icon = _load_image(None, str(ICON_PATH), IMAGE_ICON,
-                               _system_metric(SM_CXSMICON), _system_metric(SM_CYSMICON), LR_LOADFROMFILE)
-            if icon:
-                cleanup.callback(_destroy_icon, icon)
-            else:
-                icon = _load_icon(None, 32512)  # IDI_APPLICATION, системный запасной значок.
+            for level, path in LEVEL_ICONS.items():
+                handle = _load_image(None, str(path), IMAGE_ICON,
+                                     _system_metric(SM_CXSMICON), _system_metric(SM_CYSMICON), LR_LOADFROMFILE)
+                if handle:
+                    cleanup.callback(_destroy_icon, handle)
+                    self.icons[level] = handle
+            icon = self.icons.get("ok") or _load_icon(None, 32512)  # IDI_APPLICATION, системный запасной значок.
             self.icon = NotifyIcon(size=c.sizeof(NotifyIcon), window=hwnd, id=1, callback_message=WM_TRAY,
                                    icon=icon, tip="LanMap · Присмотр за сетью")
             if not self._add_icon():

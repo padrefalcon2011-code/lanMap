@@ -707,6 +707,9 @@ margin:0 -14px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .vt-strip{display:flex;gap:2px;height:14px}.vt-strip i{flex:1;border-radius:2px;background:var(--chip)}
 .vt-strip i.g{background:var(--good)}.vt-strip i.r{background:var(--crit)}.vt-strip i.y{background:var(--warn)}
 .vt-sl{display:flex;justify-content:space-between;font-size:.6875rem;color:var(--muted);margin-top:2px}
+.vt-ev{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:.8125rem}
+.vt-ev li{display:flex;gap:8px;min-width:0}.vt-ev time{color:var(--muted);flex:none;font-variant-numeric:tabular-nums}
+.vt-ev span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vt-peers>summary{cursor:pointer;display:flex;align-items:center;gap:6px;font-size:.8125rem;color:var(--accent)}
 .vt-peers ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;font-size:.8125rem}
 .vt-peers li{display:flex;justify-content:space-between;gap:8px;align-items:center}
@@ -1226,8 +1229,15 @@ if(L){
  const vbox=$('#vpn');
  if(vbox){
   const vst=(t,bad)=>{const s=$('#vpnst');if(s){s.className='scanst'+(bad?' crit':'');s.textContent=t||'';s.title=t||'';}};
-  const vBusy=on=>$$('[data-vpncheck]',vbox).forEach(b=>{b.classList.toggle('busy',on);b.disabled=on;});
-  function vApply(r){if(!r||!r.html)return;vbox.innerHTML=r.html;
+  let vHtml='',vChecking=false;
+  const vBusy=on=>{vChecking=on;$$('[data-vpncheck]',vbox).forEach(b=>{b.classList.toggle('busy',on);b.disabled=on;});};
+  // раскрытые списки (клиенты сервера, «выключенные») переживают обновление раздела
+  function vApply(r){if(!r||!r.html||r.html===vHtml)return;vHtml=r.html;
+   const open=$$('details[open]',vbox).map(d=>{const a=d.closest('article');return (a?a.id:'')+'|'+d.className;});
+   const focus=document.activeElement&&vbox.contains(document.activeElement)?document.activeElement.dataset.vpncheck:null;
+   vbox.innerHTML=r.html;
+   $$('details',vbox).forEach(d=>{const a=d.closest('article');if(open.includes((a?a.id:'')+'|'+d.className))d.open=true;});
+   if(focus!=null){const b=$(`[data-vpncheck="${CSS.escape(focus)}"]`,vbox);if(b)b.focus();}
    const k=$('[data-kpi="vpn"]');if(k&&r.kpi){k.className='kpi '+r.kpi[0];k.innerHTML=r.kpi[1];}
    const n=$('.nav[data-go="vpn"]');if(n){const o=$('em.nb',n);if(o)o.outerHTML='';if(r.badge)n.insertAdjacentHTML('beforeend',r.badge);}}
   async function vTick(){let j;
@@ -1248,6 +1258,11 @@ if(L){
    try{const j=await (await fetch('/api/vpn/check',{headers:{'X-LanMap-Token':L.token}})).json();
     if(j.running){vBusy(true);vst('проверяю туннели…');setTimeout(vTick,1000);}
     else if(j.result&&!j.error)vApply(j.result);}catch(e){}})();
+  // присмотр включён (трей): состояние из его памяти раз в 5 с, сеть при этом не опрашивается
+  async function vLive(){if(document.hidden||vChecking)return;let j;
+   try{j=await (await fetch('/api/vpn/state',{headers:{'X-LanMap-Token':L.token}})).json();}catch(e){return;}
+   if(j.running&&j.html&&!vChecking)vApply(j);}
+  vLive();setInterval(vLive,5000);
 
   let vdlg=null;
   const NEW={id:'',name:'',label:'',default:'',target:'',port:'',server:'',server_port:'',sensitivity:'normal',

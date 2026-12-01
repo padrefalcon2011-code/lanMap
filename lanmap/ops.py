@@ -195,7 +195,7 @@ def router_test(host: str) -> list[dict]:
     return router_check(host)["rows"]
 
 
-def vpn_view(raw: dict | None, live: bool = False) -> dict:
+def vpn_view(raw: dict | None, live: bool = False, journal=None) -> dict:
     """Раздел «VPN» по сырому итогу движка (raw/vpn.json или свежая проверка) с текущими настройками:
     {"html" — содержимое #vpn, "kpi" — [класс, содержимое] плитки сводки или None, "badge" — счётчик панели}.
     Подробности роутера (клиенты сервера, подсказки цели) — из модели последнего среза, если она есть."""
@@ -208,15 +208,42 @@ def vpn_view(raw: dict | None, live: bool = False) -> dict:
         settings = vpn.load_settings()
     except UserError as exc:
         settings = {"tunnels": {}, "manual": [], "error": str(exc)}
+    from lanmap.build import vpn_history
     model.update(vpn=raw or {"tunnels": []}, vpn_settings=settings)
+    model["vpn_history"] = vpn_history(model["vpn"], journal)
     return {"html": report_vpn.body(model, live=live), "kpi": report_vpn.kpi(model),
             "badge": report_vpn.nav_badge(model), "at": (raw or {}).get("at")}
 
 
-def vpn_check() -> dict:
-    """«Проверить сейчас»: один проход движка (как `vpn status`) → раздел для страницы. Только чтение и пробы Р1."""
-    from lanmap import vpn
+CHECK_WAIT = 60.0
+
+
+def vpn_check(monitor=None) -> dict:
+    """«Проверить сейчас» → раздел для страницы. Присмотр за VPN включён — запускается его задание вне очереди
+    (второй движок слал бы те же пробы и упирался в сторож Р1); иначе — один проход, как `vpn status`."""
+    import time
+    from lanmap import vpn, vpn_watch
+    watch = vpn_watch.current(monitor)
+    if watch is not None and not monitor.paused():
+        before = watch.done
+        monitor.kick(vpn_watch.JOB)
+        deadline = time.monotonic() + CHECK_WAIT
+        while watch.done == before and time.monotonic() < deadline:
+            time.sleep(0.2)
+        raw = watch.raw()
+        if raw is not None:
+            return vpn_view(raw, live=True, journal=monitor.journal)
     return vpn_view(vpn.raw(vpn.status()), live=True)
+
+
+def vpn_state(monitor) -> dict:
+    """Живое состояние для страницы (раз в 5 с): {"running": присмотр за VPN включён, …vpn_view} без опроса сети."""
+    from lanmap import vpn_watch
+    watch = vpn_watch.current(monitor)
+    raw = watch.raw() if watch is not None else None
+    if raw is None:
+        return {"running": watch is not None and not monitor.paused()}
+    return {"running": not monitor.paused(), **vpn_view(raw, live=True, journal=monitor.journal)}
 
 
 def vpn_set(tid: str, fields: dict) -> dict:

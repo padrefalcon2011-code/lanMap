@@ -294,7 +294,7 @@ class ServerTest(unittest.TestCase):
     def test_check_runs_in_background(self):
         from lanmap import ops
         done = {"html": "<p>ok</p>", "kpi": None, "badge": "", "at": 1.0}
-        with mock.patch.object(ops, "vpn_check", lambda: done):
+        with mock.patch.object(ops, "vpn_check", lambda monitor=None: done):
             code, _ = self.api("/api/vpn/check", {})
             self.assertIn(code, (202, 409))
             import time

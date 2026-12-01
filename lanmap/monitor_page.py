@@ -94,6 +94,20 @@ def _internet(check: dict | None, targets: list | None) -> str:
     return line
 
 
+VPN_LEVEL = {"ok": "up", "warn": "degraded", "down": "down"}
+
+
+def _vpn(check: dict | None) -> str:
+    """Плашка «VPN: 2 из 3 работают» (присмотр за VPN, V4). Без адресов."""
+    if not check or not check.get("live"):
+        return ""
+    state = VPN_LEVEL.get(check.get("level"), "unknown")
+    text = f"VPN: {check['ok']} из {check['live']} работают"
+    why = ("не работает: " + ", ".join(check["down"])) if check.get("down") else check.get("problem")
+    return (f'<p class="checks"><span class="pill {escape(state)}">{CHECK_ICONS.get(state, "❔")} 🔒 '
+            f'{escape(text)}</span></p>' + (f'<p class="why">{escape(why)}</p>' if why else ""))
+
+
 def render(state: dict, token: str, selected: int | str | None = None, journal_events: list | None = None) -> str:
     old = [item for item in state["events"]]
     merged = sorted(old + list(journal_events or []), key=lambda item: item["at"])
@@ -117,6 +131,7 @@ def render(state: dict, token: str, selected: int | str | None = None, journal_e
         status += f' · последний успешный опрос {_when(state["last_poll"])}'
     button = "Продолжить" if state["paused"] else "Пауза"
     checks = _internet((state.get("checks") or {}).get("internet"), probe.GUARD.targets())
+    checks += _vpn((state.get("checks") or {}).get("vpn"))
     return f'''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Присмотр за сетью · LanMap</title><script>{PREFS_HEAD_JS}</script><style>{THEME_CSS}

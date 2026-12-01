@@ -380,6 +380,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, self.state.jobs["link"].status())
             if url.path == "/api/vpn/check":
                 return self._json(200, self.state.jobs["vpn"].status())
+            if url.path == "/api/vpn/state":  # живое обновление карточек: только память присмотра, сеть не трогает
+                try:
+                    return self._json(200, ops.vpn_state(self.state.monitor))
+                except ops.OpError as exc:
+                    return self._json(400, {"error": str(exc)})
             if url.path == "/api/router":
                 try:
                     return self._json(200, ops.router_status())
@@ -512,7 +517,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.state.scan_status()["running"]:
                 return self._json(409, {"error": "Идёт срез — VPN проверится в нём же"})
             job = self.state.jobs["vpn"]
-            started = job.start(ops.vpn_check)
+            monitor = self.state.monitor
+            started = job.start(lambda: ops.vpn_check(monitor))
             return self._json(202 if started else 409, job.status())
         if route == "/api/ipcheck":  # только читает сеть, отчёт не пересобирает
             try:

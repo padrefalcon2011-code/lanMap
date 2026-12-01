@@ -55,7 +55,7 @@ class ObservationsTest(unittest.TestCase):
         self.assertEqual(observe([CLIENT], last + 14 * monitor.DAY + 120), [])
 
     def test_latest_snapshot_is_seed_and_different_gateway_is_skipped(self):
-        with tempfile.TemporaryDirectory() as directory, patch("lanmap.scan.snapshots_dir", return_value=Path(directory)):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory, patch("lanmap.scan.snapshots_dir", return_value=Path(directory)):
             from lanmap.snapshot import CORE_RAW
             for day, gateway in ((1, GATEWAY), (2, OTHER)):
                 path = Path(directory) / f"2026-01-0{day}_090000"

@@ -245,9 +245,10 @@ class Monitor:
         return self.warm_until is not None and now < self.warm_until
 
     def feed(self, job: str, subject: str, state: health.Health, result: str, cause: str | None = None,
-             rtt_ms: float | None = None, text=None) -> health.Step:
+             rtt_ms: float | None = None, text=None, quiet: bool = False) -> health.Step:
         """Наблюдение задания → автомат (с прогревом планировщика) → почасовой итог и событие в журнал.
-        text(step) — человеческий текст события. Тревожные шаги уходят в notify одним списком на вызов."""
+        text(step) — человеческий текст события. Тревожные шаги уходят в notify одним списком на вызов;
+        quiet — объект без уведомлений (владелец выключил «уведомлять»): событие в журнале, тревоги нет."""
         now = self.clock()
         if self.warming(now):
             state.warm(now, self.warm_until - now)
@@ -255,10 +256,11 @@ class Monitor:
         try:
             self.journal.sample(job, subject, result, rtt_ms)
             if step.kind:
+                alarm = step.alarm and not quiet
                 event = self.journal.write(job, subject, step.kind, state=step.state, prev=step.prev,
                                            cause=step.cause, text=text(step) if text else None,
-                                           fields={"alarm": step.alarm, "lasted": step.lasted})
-                if step.alarm:
+                                           fields={"alarm": alarm, "lasted": step.lasted})
+                if alarm:
                     self.notify([event])
         except OSError:
             pass

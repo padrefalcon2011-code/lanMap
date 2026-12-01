@@ -782,7 +782,7 @@ class Engine:
         self.book = book if book is not None else ServerBook(None, wall)
         self.clock = clock
         self.wall = wall
-        self.feeder = feed          # feed(subject, health, result, cause, rtt_ms, text) — monitor.feed для V4
+        self.feeder = feed          # feed(subject, health, result, cause, rtt_ms, info) — присмотр (vpn_watch)
         self.oneshot = oneshot
         self.health: dict[str, health.Health] = {}
         self.traffic: dict[str, Traffic] = {}
@@ -790,9 +790,11 @@ class Engine:
         self.router_health = health.Health()
         self.last: dict | None = None
 
-    def _feed(self, subject: str, h: health.Health, result: str, cause: str | None, rtt) -> health.Step:
+    def _feed(self, subject: str, h: health.Health, result: str, cause: str | None, rtt,
+              info: dict | None = None) -> health.Step:
+        """info — что нужно присмотру для текста события: {"name", "notify", "where"} (V4)."""
         if self.feeder is not None:
-            return self.feeder(subject, h, result, cause, rtt)
+            return self.feeder(subject, h, result, cause, rtt, info or {})
         return h.feed(result, self.clock(), cause)
 
     def _target(self, t: dict, cfg: dict, ctx: dict, retry: bool) -> dict | None:
@@ -887,7 +889,9 @@ class Engine:
                 h = self.health.setdefault(t["id"], health.Health())
                 if h.sensitivity != cfg["sensitivity"]:
                     h.set_sensitivity(cfg["sensitivity"])
-                step = self._feed(t["id"], h, result, diagnosis or cause, rtt)
+                step = self._feed(t["id"], h, result, diagnosis or cause, rtt,
+                                  {"name": cfg["label"] or t.get("label"), "id": t["id"], "notify": cfg["notify"],
+                                   "where": t["where"]})
                 state = step.state
                 if step.retry_in:
                     retries.append(step.retry_in)
@@ -905,7 +909,8 @@ class Engine:
             if self.oneshot:
                 router_state = {"state": STATE_OF[r_result], "cause": cause}
             else:
-                step = self._feed("router", self.router_health, r_result, cause, None)
+                step = self._feed("router", self.router_health, r_result, cause, None,
+                                  {"name": None, "id": "router", "notify": True, "where": "router"})
                 router_state = {"state": step.state, "cause": cause, "step": step}
         self.last = {"at": self.wall(), "tunnels": out, "router": router_state,
                      "router_error": (router or {}).get("error"), "internet": src.get("internet"),

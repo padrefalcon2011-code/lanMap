@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime
 
 from lanmap import anonymize as anon_mod
@@ -26,7 +27,9 @@ STATES = {"up": ("check", "работает"), "degraded": ("alert", "с пер�
           "idle": ("minus", "без трафика"), "off": ("power", "выключен"), "unknown": ("question", "нечем проверить")}
 ORDER = {"down": 0, "degraded": 1, "unknown": 2, "idle": 3, "up": 4, "off": 5}
 WHERE_ICONS = {"router": "router", "pc": "computer", "manual": "pencil"}
-STRIP_CELLS = 48
+STRIP_HOURS = 24
+DAY, WEEK = 86400, 7 * 86400
+EVENTS_SHOWN = 3
 NOT_YET = "считается, когда включён присмотр («Свернуть в трей»)"
 
 
@@ -80,6 +83,48 @@ def _since(t: dict, at) -> str:
     return f"с {when} ({_ago(up)})"
 
 
+# --- история присмотра (V4): почасовые итоги журнала ------------------------------------------------------
+
+def history(journal, ids: list[str], now: float | None = None) -> dict:
+    """По туннелю: доступность за 24 ч и 7 дней, полоса суток по часам, последние события. Нет присмотра — {}."""
+    from lanmap import journal as journal_mod
+    now = time.time() if now is None else now
+    rows = journal.stats(vpn_mod.JOB, now - WEEK, now)
+    events = journal.read(now - WEEK, now, job=vpn_mod.JOB)
+    out = {}
+    hours = [journal_mod.hour_of(now - i * 3600) for i in range(STRIP_HOURS - 1, -1, -1)]
+    day_lo = hours[0]
+    for tid in ids:
+        mine = [r for r in rows if r.get("subject") == tid]
+        evs = [e for e in events if e.get("subject") == tid and e.get("text")]
+        if not mine and not evs:
+            continue
+        by_hour = {r["hour"]: r for r in mine}
+        out[tid] = {"day": journal_mod.availability([r for r in mine if r["hour"] >= day_lo]),
+                    "week": journal_mod.availability(mine),
+                    "strip": [_cell(h, by_hour.get(h)) for h in hours],
+                    "events": [{"at": e["at"], "text": e["text"], "kind": e.get("kind")}
+                               for e in evs[-EVENTS_SHOWN:]][::-1]}
+    return out
+
+
+def _cell(hour: str, row: dict | None) -> list:
+    """[класс, подсказка]: g — работал весь час, y — с перерывами, r — почти не работал, "" — не наблюдали."""
+    label = hour[-2:] + ":00"
+    if not row or not row.get("ok", 0) + row.get("fail", 0):
+        return ["", f"{label} — не наблюдали"]
+    ratio = row["ok"] / (row["ok"] + row["fail"])
+    cls = "g" if ratio >= 0.99 else "y" if ratio >= 0.5 else "r"
+    return [cls, f"{label} — работал {_pct(ratio)}"]
+
+
+def _pct(ratio) -> str:
+    if ratio is None:
+        return "—"
+    text = "100" if ratio >= 1 else f"{ratio * 100:.1f}".rstrip("0").rstrip(".")
+    return text.replace(".", ",") + " %"
+
+
 def merged(model: dict) -> list[dict]:
     """Туннели среза (или свежей проверки) с текущими настройками владельца: имя, следить, цель."""
     raw = model.get("vpn") or {}
@@ -92,7 +137,8 @@ def merged(model: dict) -> list[dict]:
             continue
         cfg = vpn_mod.config_for(t, settings)
         out.append({**t, "name": cfg["label"] or default_name(t), "watch": cfg["watch"], "cfg": cfg,
-                    "must_be_up": cfg["must_be_up"], "target_set": bool(cfg.get("target"))})
+                    "must_be_up": cfg["must_be_up"], "target_set": bool(cfg.get("target")),
+                    "hist": (model.get("vpn_history") or {}).get(t["id"])})
     return out
 
 
@@ -183,10 +229,41 @@ def _target_fact(t: dict) -> str:
     return _fact("До цели", "—", "На момент проверки цель не проверялась")
 
 
-def _strip() -> str:
-    cells = "<i></i>" * STRIP_CELLS
-    return (f'<div class="vt-day" title="Полоса суток: {R.e(NOT_YET)}"><div class="vt-strip">{cells}</div>'
-            f'<div class="vt-sl"><span>сутки назад</span><span>нет данных</span><span>сейчас</span></div></div>')
+def _strip(hist: dict | None) -> str:
+    if not hist:
+        cells = "<i></i>" * STRIP_HOURS
+        return (f'<div class="vt-day" title="Полоса суток: {R.e(NOT_YET)}"><div class="vt-strip">{cells}</div>'
+                f'<div class="vt-sl"><span>сутки назад</span><span>нет данных</span><span>сейчас</span></div></div>')
+    cells = "".join(f'<i class="{c}" title="{R.e(tip)}"></i>' for c, tip in hist["strip"])
+    seen = sum(1 for c, _ in hist["strip"] if c)
+    mid = "не наблюдали" if not seen else f"наблюдали {seen} ч из {STRIP_HOURS}"
+    return (f'<div class="vt-day" aria-label="Полоса суток по часам"><div class="vt-strip">{cells}</div>'
+            f'<div class="vt-sl"><span>сутки назад</span><span>{R.e(mid)}</span><span>сейчас</span></div></div>')
+
+
+def _day_fact(hist: dict | None) -> str:
+    if not hist:
+        return _fact("За 24 ч", "—", NOT_YET)
+    day, week = hist["day"], hist["week"]
+    tip = (f"За 7 дней: {_pct(week['ratio'])}"
+           + (f"; без ответа «нечем проверить» — {day['unknown']} проверок за сутки" if day["unknown"] else ""))
+    return _fact("За 24 ч", _pct(day["ratio"]) if day["ratio"] is not None else "не наблюдали", tip)
+
+
+def _events(hist: dict | None) -> str:
+    if not hist or not hist.get("events"):
+        return ""
+    rows = "".join(f'<li><time>{R.e(datetime.fromtimestamp(ev["at"]).strftime("%d.%m %H:%M"))}</time>'
+                   f'<span>{R.e(ev["text"])}</span></li>' for ev in hist["events"])
+    return f'<ul class="vt-ev" aria-label="Последние события">{rows}</ul>'
+
+
+def _state_since(t: dict, at) -> str:
+    """«с 11:02 (3 ч 12 мин)» по присмотру — когда туннель вошёл в нынешнее состояние."""
+    since = t.get("state_since")
+    if not isinstance(since, (int, float)) or not isinstance(at, (int, float)):
+        return ""
+    return _since({"uptime_s": max(0, int(at - since))}, at)
 
 
 def _peers(t: dict, model: dict) -> str:
@@ -288,7 +365,7 @@ def card(t: dict, model: dict, compact: bool = False) -> str:
     state = t.get("state") or "unknown"
     ico, word = STATES.get(state, ("question", state))
     at = (model.get("vpn") or {}).get("at")
-    since = _since(t, at) if state in ("up", "degraded") else ""
+    since = (_since(t, at) if state in ("up", "degraded") else "") or _state_since(t, at)
     meta = word + (" " + since if since else "")
     if not t["watch"]:
         meta = f"не отслеживается · {word}"
@@ -329,8 +406,8 @@ def card(t: dict, model: dict, compact: bool = False) -> str:
         if isinstance(t.get("rx"), int) and isinstance(t.get("tx"), int):
             traffic = (f'<div class="vt-meta" title="Принято / отправлено с подъёма туннеля">Трафик: '
                        f'↓ {R.e(_size(t["rx"]))} ↑ {R.e(_size(t["tx"]))}</div>')
-        body = (f'<div class="vt-facts">{_first_fact(t)}{_target_fact(t)}{_fact("За 24 ч", "—", NOT_YET)}</div>'
-                f'{_strip()}{traffic}{_peers(t, model)}')
+        body = (f'<div class="vt-facts">{_first_fact(t)}{_target_fact(t)}{_day_fact(t["hist"])}</div>'
+                f'{_strip(t["hist"])}{traffic}{_events(t["hist"])}{_peers(t, model)}')
     return (f'<article class="vt {R.e(state)}{" compact" if compact else ""}" id="vpn-{R.e(t["id"])}">'
             f'<div class="vt-head"><div class="vt-st">{R.icon(ico, "", word)}</div><div class="vt-who">'
             f'<div class="vt-name">{R.e(t["name"])}</div><div class="vt-meta">{R.e(meta)}</div></div></div>'
@@ -344,6 +421,18 @@ def _when(at) -> str:
     if not isinstance(at, (int, float)):
         return ""
     return datetime.fromtimestamp(at).strftime("%d.%m %H:%M")
+
+
+def _week_tile(tunnels: list[dict], tile) -> str:
+    from lanmap import journal as journal_mod
+    hists = [t["hist"]["week"] for t in tunnels if t["watch"] and t.get("hist")]
+    if not hists:
+        return tile("refresh", "—", "доступность за 7 дней", tip=NOT_YET)
+    total = journal_mod.availability([{k: h[k] for k in ("ok", "fail", "unknown")} for h in hists])
+    ratio = total["ratio"]
+    cls = "" if ratio is None else "good" if ratio >= 0.99 else "crit" if ratio < 0.9 else ""
+    return tile("refresh", _pct(ratio), "доступность за 7 дней", cls,
+                "Доля удачных проверок отслеживаемых туннелей за неделю присмотра")
 
 
 def body(model: dict, live: bool = False) -> str:
@@ -364,7 +453,7 @@ def body(model: dict, live: bool = False) -> str:
                  c["ok"] == c["live"] else ""),
             tile("x", str(len(c["down"])), "не работают", "crit" if c["down"] else ""),
             tile("power", str(c["off"]), "выключены"),
-            tile("refresh", "—", "доступность за 7 дней", tip=NOT_YET)]
+            _week_tile(tunnels, tile)]
 
     when = _when(raw.get("at"))
     stamp = ("проверено " if live else "на момент среза ") + when if when else ""

@@ -26,6 +26,19 @@ def _vpn_settings() -> dict:
         return {"tunnels": {}, "manual": [], "error": str(exc)}
 
 
+def vpn_history(raw: dict | None, journal=None) -> dict:
+    """Доступность и полоса суток туннелей из журнала присмотра (data/stats, data/journal). Нет присмотра — {}."""
+    from lanmap import report_vpn
+    from lanmap.journal import Journal
+    ids = [t["id"] for t in (raw or {}).get("tunnels") or [] if isinstance(t, dict) and t.get("id")]
+    if not ids:
+        return {}
+    try:
+        return report_vpn.history(journal or Journal(data_dir()), ids)
+    except OSError:
+        return {}
+
+
 def _sort_key(dev: dict):
     group = dev["identity"]["group"]
     order = GROUP_ORDER.index(group) if group in GROUP_ORDER else len(GROUP_ORDER)
@@ -89,6 +102,7 @@ def make_model(snapshot: Path, reg: dict | None = None) -> dict:
         "vpn_settings": _vpn_settings(),
         "devices": devs,
     }
+    model["vpn_history"] = vpn_history(model.get("vpn"))
     model["security"] = security.evaluate(model, snapshot, changes.tested_ports(snapshot))
     model["checklist"] = checklist.evaluate(model)
     return model
