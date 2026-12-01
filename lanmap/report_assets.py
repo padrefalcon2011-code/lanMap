@@ -114,6 +114,13 @@ var t=g('theme');if(t==='light'||t==='dark')d.dataset.theme=t;var f=+g('font');i
 
 # Переключатели [data-theme-set] (light / auto / dark) и [data-font] (-1 / 1); ключи lanmap.theme, lanmap.font.
 PREFS_JS = r"""
+// Закрытие окна кликом по фону: и нажатие, и отпускание — за рамкой окна. Иначе выделение текста в поле,
+// отпущенное за краем, браузер считает кликом по <dialog> и окно закрывается.
+function lmBackdrop(dlg){let down=false;
+ const out=e=>{const r=dlg.getBoundingClientRect();
+  return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom;};
+ dlg.addEventListener('pointerdown',e=>{down=e.target===dlg&&out(e);});
+ dlg.addEventListener('click',e=>{if(down&&e.target===dlg&&out(e))dlg.close();down=false;});}
 (function(){
 const STEPS=[87,100,112,125,137,150],d=document.documentElement;
 const get=k=>{try{return localStorage.getItem('lanmap.'+k)}catch(e){return null}},
@@ -866,7 +873,7 @@ function shareOpen(d,title){
  const sico=n=>`<svg class="i s" aria-hidden="true"><use href="#i-${n}"/></svg>`;
  const sesc=t=>String(t??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
  if(!shdlg){shdlg=document.createElement('dialog');shdlg.className='setupdlg';document.body.appendChild(shdlg);
-  shdlg.addEventListener('click',e=>{if(e.target===shdlg)shdlg.close();});}
+  lmBackdrop(shdlg);}
  shdlg.innerHTML=`<div class="dh"><h2>${sico('question')}Помочь опознать</h2><button class="iconbtn" data-close title="Закрыть">${sico('x')}</button></div>
  <div class="setup"><section class="sx"><div class="sxhead"><b>${sesc(title)}</b><span class="sxst">${sesc(d.lanmap)}</span></div>
   <p>Знаешь, что это за устройство? Отправь заявку: LanMap научится его узнавать — у тебя и у других.
@@ -903,7 +910,7 @@ function aiOpen(b){
  const t=b.closest('.tile'),sb=t&&$('[data-share]',t),n=t&&$('.tmain b',t);if(!sb)return;
  const d=JSON.parse(sb.dataset.share),tpl=JSON.parse($('#aiprompt').textContent).prompt,key=b.dataset.ai,L=window.LANMAP;
  if(!shdlg){shdlg=document.createElement('dialog');shdlg.className='setupdlg';document.body.appendChild(shdlg);
-  shdlg.addEventListener('click',e=>{if(e.target===shdlg)shdlg.close();});}
+  lmBackdrop(shdlg);}
  shdlg.innerHTML=`<div class="dh"><h2>${sico('bot')}Разобрать с ИИ</h2><button class="iconbtn" data-close title="Закрыть">${sico('x')}</button></div>
  <div class="setup"><section class="sx"><div class="sxhead"><b>${sesc(n?n.textContent:'')}</b><span class="sxst">${sesc(d.lanmap)}</span></div>
   <p><b>1. Скопируй промт в свой ИИ</b> — хватит обычного чата: ChatGPT, Claude, GigaChat, DeepSeek. Агенту с доступом
@@ -1271,7 +1278,7 @@ if(L){
    watch:true,must_be_up:false,notify:true,manual:true,cands:[]};
   function vDialog(src){const add=!src,d=src||NEW;
    if(!vdlg){vdlg=document.createElement('dialog');vdlg.className='setupdlg';vdlg.setAttribute('aria-labelledby','vt-h');
-    document.body.appendChild(vdlg);vdlg.addEventListener('click',ev=>{if(ev.target===vdlg)vdlg.close();});}
+    document.body.appendChild(vdlg);lmBackdrop(vdlg);}
    const opt=(v,t)=>`<option value="${v}"${d.sensitivity===v?' selected':''}>${t}</option>`;
    const tg=(n,t,sub,on)=>`<label class="tg"><input type="checkbox" name="${n}"${on?' checked':''}><span>${t}<small>${sub}</small></span></label>`;
    const inp=(n,v,ph,max,num)=>`<input type="text" name="${n}" maxlength="${max}" value="${esc(v)}" placeholder="${esc(ph)}"${num?' inputmode="numeric"':''} autocomplete="off">`;
@@ -1378,7 +1385,7 @@ document.addEventListener('click',e=>{
         +request.context.replace(/={3,}/g,'==')+'\n=== КОНЕЦ КОНТЕКСТА ===\n'};
  if(!dlg){dlg=document.createElement('dialog');dlg.className='setupdlg';
   dlg.setAttribute('aria-labelledby','ask-heading');document.body.appendChild(dlg);
-  dlg.addEventListener('click',ev=>{if(ev.target===dlg)dlg.close();});}
+  lmBackdrop(dlg);}
  dlg.innerHTML=`<div class="dh"><h2 id="ask-heading">${ico('bot')}${full?'Спросить ИИ':'Разобрать с ИИ'}</h2>
   <button class="iconbtn" data-close aria-label="Закрыть">${ico('x')}</button></div>
  <div class="setup"><section class="sx">
@@ -1517,7 +1524,7 @@ function autoInit(box){const cb=$('#st-auto [data-auto]',box);
 function open(){if(!dlg){dlg=document.createElement('dialog');dlg.className='setupdlg';
   dlg.innerHTML=`<div class="dh"><h2>${ico('gear')}Настройка</h2><button class="iconbtn" data-close title="Закрыть">${ico('x')}</button></div><div></div>`;
   document.body.appendChild(dlg);$('[data-close]',dlg).addEventListener('click',()=>dlg.close());
-  dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close();});
+  lmBackdrop(dlg);
   dlg.addEventListener('close',()=>{if(dirty){dirty=false;try{sessionStorage.setItem('lanmap.back',JSON.stringify({y:scrollY}))}catch(e){}location.reload();}});}
  mount(dlg.lastElementChild,false);dlg.showModal();}
 return {mount,open};
