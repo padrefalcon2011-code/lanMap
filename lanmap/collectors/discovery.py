@@ -34,7 +34,8 @@ MDNS_SERVICES = [
 
 def _ping(ip: str) -> tuple[str, dict]:
     try:
-        proc = subprocess.run(["ping", "-n", "1", "-w", "700", ip], capture_output=True, timeout=5)
+        proc = subprocess.run(["ping", "-n", "1", "-w", "700", ip], capture_output=True, timeout=5,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         return ip, {"alive": False}
     match = _TTL.search(proc.stdout)

@@ -63,6 +63,7 @@ def run_powershell(script: str, timeout: int = 60) -> str:
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
          "[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script],
         capture_output=True, timeout=timeout,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # из pythonw (автозапуск) — без мелькающих окон
     )
     return proc.stdout.decode("utf-8", "replace").strip()
 

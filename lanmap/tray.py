@@ -12,7 +12,7 @@ import webbrowser
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from lanmap import internet, monitor, notify, server, vpn_watch
+from lanmap import autostart, internet, monitor, notify, server, vpn_watch
 from lanmap.util import UserError
 
 WM_TRAY = 0x8001
@@ -25,7 +25,8 @@ NIN_KEYSELECT = 0x0401
 NIN_BALLOONUSERCLICK = 0x0405
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETFOCUS, NIM_SETVERSION = range(5)
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 16
-CMD_REPORT, CMD_JOURNAL, CMD_PAUSE, CMD_QUIT = range(1, 5)
+CMD_REPORT, CMD_JOURNAL, CMD_PAUSE, CMD_QUIT, CMD_AUTOSTART = range(1, 6)
+MF_CHECKED, MF_GRAYED = 0x8, 0x1
 ICON_PATH = Path(__file__).with_name("tray.ico")
 # значок по состоянию VPN (V4): обычный / жёлтый (перебои, нестабилен) / красный (не работает туннель с «уведомлять»)
 LEVEL_ICONS = {"ok": ICON_PATH, "warn": ICON_PATH.with_name("tray-warn.ico"),
@@ -105,8 +106,9 @@ def _single_instance(path):
 
 
 class Tray:
-    def __init__(self, httpd):
+    def __init__(self, httpd, icon_wait: float = 0.0):
         self.httpd = httpd
+        self.icon_wait = icon_wait  # после входа в Windows область уведомлений появляется не сразу
         self.messages = queue.SimpleQueue()
         self.events = queue.SimpleQueue()
         self.dispatcher = notify.Dispatcher(self.events.put)
@@ -179,10 +181,17 @@ class Tray:
             raise c.WinError(c.get_last_error())
         try:
             paused = self.watcher.status()["paused"]
+            auto = self._autostart_state()
             _append(menu, 0, CMD_REPORT, "Открыть LanMap")
             _append(menu, 0, CMD_JOURNAL, "Журнал присмотра")
             _append(menu, 0, CMD_PAUSE, "Продолжить присмотр" if paused else "Пауза")
             _append(menu, 0x800, 0, None)  # MF_SEPARATOR
+            label = "Запускать вместе с Windows"
+            if auto == "moved":
+                label += " (путь изменился — включи заново)"
+            _append(menu, (MF_CHECKED if auto == "on" else 0) | (MF_GRAYED if auto is None else 0),
+                    CMD_AUTOSTART, label)
+            _append(menu, 0x800, 0, None)
             _append(menu, 0, CMD_QUIT, "Выйти")
             point = w.POINT()
             _cursor(c.byref(point))
@@ -199,12 +208,30 @@ class Tray:
                 self.watcher.settings({"paused": not paused})
             except (UserError, OSError) as exc:
                 _message_box(self.icon.window, str(exc), "LanMap", 0x30)
+        elif choice == CMD_AUTOSTART:
+            self._toggle_autostart(auto)
         elif choice == CMD_QUIT:
             if not self.httpd.state.prepare_shutdown():
                 _message_box(self.icon.window, "Идёт срез. Дождись его окончания.", "LanMap", 0x40)
             else:
                 self.httpd.shutdown()
                 self.close()
+
+    def _autostart_state(self):
+        try:
+            return autostart.status()["state"]
+        except (UserError, OSError):
+            return None
+
+    def _toggle_autostart(self, state):
+        try:
+            with self.httpd.state.write_lock:
+                st = autostart.set_enabled(state != "on")
+        except (UserError, OSError) as exc:
+            _message_box(self.icon.window, str(exc), "LanMap", 0x30)
+            return
+        if st["state"] == "on":
+            _message_box(self.icon.window, "Готово: после входа в Windows LanMap сам появится в трее.", "LanMap", 0x40)
 
     def _loop(self):
         message = w.MSG()
@@ -235,7 +262,7 @@ class Tray:
         self.thread.start()
 
     def wait_ready(self):
-        if not self.ready.wait(10):
+        if not self.ready.wait(10 + self.icon_wait):
             self.close()
             raise UserError("Windows не успела добавить значок LanMap. Попробуй ещё раз.")
         if self.error:
@@ -284,8 +311,10 @@ class Tray:
             icon = self.icons.get("ok") or _load_icon(None, 32512)  # IDI_APPLICATION, системный запасной значок.
             self.icon = NotifyIcon(size=c.sizeof(NotifyIcon), window=hwnd, id=1, callback_message=WM_TRAY,
                                    icon=icon, tip="LanMap · Присмотр за сетью")
-            if not self._add_icon():
-                raise UserError("Не удалось добавить значок LanMap в область уведомлений Windows.")
+            deadline = time.monotonic() + self.icon_wait
+            while not self._add_icon():
+                if time.monotonic() >= deadline or self.stopped.wait(2):
+                    raise UserError("Не удалось добавить значок LanMap в область уведомлений Windows.")
             cleanup.callback(_notify_icon, NIM_DELETE, c.byref(self.icon))
             if self.stopped.is_set():
                 return

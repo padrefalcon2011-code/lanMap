@@ -225,28 +225,72 @@ def cmd_check(args) -> int:
 
 
 def cmd_serve(args) -> int:
-    from lanmap import server
+    from lanmap import instance
+    with instance.single() as first:
+        if not first:  # LanMap для этой папки данных уже работает: открыть его, а не второй экземпляр
+            info = instance.find_running(wait=30)
+            if info is None:
+                print("LanMap уже запущен, но не отвечает. Открой его из значка в трее или подожди минуту.")
+                return 1
+            if not args.no_open:
+                webbrowser.open(instance.url(info))
+            print("LanMap уже работает — открыл его в браузере." if not args.no_open else "LanMap уже работает.")
+            return 0
+        return _serve(args)
+
+
+def _serve(args) -> int:
+    from lanmap import instance, server
     from lanmap.scan import latest_snapshot
+    quiet = args.tray or sys.stdout is None  # режим трея (pythonw): консоли нет, вывод — в лог
+    if quiet:
+        log = instance.log_to_file()
+        print(f"Запуск LanMap {__version__} в трее, лог: {log}")
     snap = latest_snapshot(complete=True)
     if snap:
         print("Пересобираю отчёт последнего среза текущими правилами…")
         ops_build(snap)
     httpd = server.make_server(args.port)
+    httpd.quiet = quiet
     url = server.url_for(httpd)
-    print(f"LanMap: {url}")
+    # в лог — адрес без ключа: файл лога не закрыт от других пользователей, как run.json
+    print(f"LanMap: {url if not quiet else url.split('?')[0]}")
     print(f"Данные: {data_dir()}")
-    print("Ссылка с ключом доступа действует, пока открыто это окно. Остановить — Ctrl+C.")
+    if not quiet:
+        print("Ссылка с ключом доступа действует, пока открыто это окно. Остановить — Ctrl+C.")
     if not netinfo.is_admin():
         print("Внимание: без прав администратора срез из интерфейса пропустит часть проверок.")
-    if not args.no_open:
-        webbrowser.open(url)
+    if instance.publish(httpd.server_address[1], httpd.state.token) is None:
+        print("Не удалось записать run.json с закрытыми правами: повторный запуск не найдёт этот LanMap.")
     try:
+        if args.tray:
+            httpd.state.start_tray(httpd, icon_wait=60)
+        if not args.no_open:
+            webbrowser.open(url)
         httpd.serve_forever()
         print("Выключено из интерфейса.")
     except KeyboardInterrupt:
         print("Остановлено.")
+    except (UserError, OSError) as exc:
+        print(f"LanMap не запустился: {exc}", file=sys.stderr)
+        return 1
     finally:
+        instance.withdraw()
         httpd.server_close()
+    return 0
+
+
+def cmd_autostart(args) -> int:
+    from lanmap import autostart
+    if args.action == "status":
+        st = autostart.status()
+    else:
+        st = autostart.set_enabled(args.action == "on")
+    print(f"Автозапуск: {st['text']}")
+    if st["state"] == "moved" and st.get("command"):
+        print(f"Задача запускает: {st['command']} в {st.get('workdir') or '?'}")
+    if st["state"] == "on":
+        print("После входа в Windows LanMap сам появится в трее, без окон.")
     return 0
 
 
@@ -608,7 +652,13 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("serve", help="локальный веб-интерфейс: отчёт с кнопками (срез, подписать, отметить)")
     p.add_argument("--port", type=int, default=7480, help="порт (по умолчанию 7480; если занят — любой свободный)")
     p.add_argument("--no-open", action="store_true", help="не открывать браузер")
+    p.add_argument("--tray", action="store_true",
+                   help="сразу в трей с присмотром; вывод — в data/logs/lanmap.log (для автозапуска через pythonw)")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("autostart", help="запуск вместе с Windows: задача Планировщика при входе, сразу в трей")
+    p.add_argument("action", choices=["on", "off", "status"])
+    p.set_defaults(func=cmd_autostart)
 
     p = sub.add_parser("router", help="вход в роутер (только чтение) и проверка доступа")
     p.add_argument("action", choices=["login", "test", "forget", "probe"],

@@ -563,6 +563,8 @@ dialog.setupdlg::backdrop{background:rgba(0,0,0,.45)}
 .sx form.lv input{flex:1 1 140px}
 .sx textarea{width:100%;min-height:150px;margin-top:8px;font:.75rem/1.4 ui-monospace,Consolas,monospace;padding:8px;border-radius:var(--radius-s);
  border:1px solid var(--line);background:var(--bg);color:var(--fg);resize:vertical}
+.autosw{display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-weight:600;cursor:pointer}
+.autosw input{width:1.125rem;height:1.125rem;margin:0;accent-color:var(--accent)}
 .shname{display:block;margin-top:8px;font-size:.8125rem;cursor:pointer}.shname input{margin:0 6px 0 0;vertical-align:-2px}
 .shname .muted{font-size:.75rem}
 .aires ul{margin:4px 0 0;padding-left:20px;font-size:.8125rem}.airule{white-space:pre-wrap;word-break:break-all;font:.6875rem/1.4 ui-monospace,Consolas,monospace;background:var(--card,transparent);border:1px solid var(--line);border-radius:8px;padding:6px;margin:6px 0 0}
@@ -1429,8 +1431,13 @@ function mount(box,numbered){
    <span class="sxst"></span></div>
   <p>Для роутера нет модуля? Собери обезличенный паспорт и отправь заявку: модуль добавят. Без пароля, только чтение.</p>
   <div class="lv"><button class="sbtn" data-probe>${ico('search')}<span>Собрать</span></button></div><div class="probeout"></div></section>
+ <section class="sx" id="st-auto"><div class="sxhead"><span class="sxico">${ico('power')}</span><b>Автозапуск</b>
+   <span class="sxst">проверяю…</span></div>
+  <label class="autosw"><input type="checkbox" data-auto disabled> Запускать вместе с Windows</label>
+  <p>После входа в Windows LanMap сам появится в трее и будет присматривать за сетью: без окон и вопросов.</p>
+  <p class="sxmsg"></p></section>
  <div class="lv"><button class="act" type="button" data-advice-kind="setup">${ico('bot')}Помощь ИИ с настройкой</button></div>`;
- ouiInit(box);routerInit(box);probeInit(box);}
+ ouiInit(box);routerInit(box);probeInit(box);autoInit(box);}
 
 // --- база производителей -------------------------------------------------------------------
 function ouiShow(box,j){const st=$('#st-oui',box),b=$('[data-oui]',st),msg=$('.sxmsg',st);
@@ -1492,6 +1499,20 @@ function probeInit(box){$('[data-probe]',box).addEventListener('click',async()=>
   try{await call('/api/probe',{});}catch(e){$('#st-probe .probeout',box).innerHTML=`<p class="err">${esc(e.message)}</p>`;return;}
   probePoll(box);});
  probePoll(box);}
+
+// --- автозапуск: задача Планировщика при входе в Windows (A1) ---------------------------------
+function autoShow(box,j,err){const st=$('#st-auto',box),cb=$('[data-auto]',st),msg=$('.sxmsg',st);
+ if(j&&j.state==='unavailable'){st.hidden=true;return;}
+ cb.disabled=false;cb.checked=!!j&&j.state==='on';
+ st.className='sx '+(j&&j.state==='on'?'ok':(j&&j.state==='moved'?'warn':''));
+ $('.sxst',st).textContent=j?j.text:'';
+ msg.className='sxmsg '+(err?'err':'muted');msg.textContent=err||'';}
+function autoInit(box){const cb=$('#st-auto [data-auto]',box);
+ call('/api/autostart').then(j=>autoShow(box,j)).catch(e=>autoShow(box,null,e.message));
+ cb.addEventListener('change',async()=>{const want=cb.checked;cb.disabled=true;
+  $('#st-auto .sxst',box).textContent=want?'включаю…':'выключаю…';
+  try{autoShow(box,await call('/api/autostart',{on:want}));}
+  catch(e){let j=null;try{j=await call('/api/autostart');}catch(x){}autoShow(box,j,e.message);}});}
 
 function open(){if(!dlg){dlg=document.createElement('dialog');dlg.className='setupdlg';
   dlg.innerHTML=`<div class="dh"><h2>${ico('gear')}Настройка</h2><button class="iconbtn" data-close title="Закрыть">${ico('x')}</button></div><div></div>`;

@@ -204,7 +204,7 @@ class State:
         self.stop_watch()
         return True
 
-    def start_tray(self, httpd) -> None:
+    def start_tray(self, httpd, icon_wait: float = 0.0) -> None:
         if os.name != "nt":
             raise ops.OpError("Значок LanMap в трее доступен в Windows")
         from lanmap.tray import Tray
@@ -213,7 +213,7 @@ class State:
                 if self.stopping:
                     raise ops.OpError("LanMap завершает работу")
             if self.tray is None or self.tray.stopped.is_set():
-                self.tray = Tray(httpd)
+                self.tray = Tray(httpd, icon_wait)
                 self.tray.start()
             tray = self.tray
         tray.wait_ready()
@@ -323,6 +323,29 @@ class Handler(BaseHTTPRequestHandler):
     def _text(self, code: int, text: str) -> None:
         self._send(code, text.encode("utf-8"), "text/plain; charset=utf-8")
 
+    def _autostart(self, on: bool | None) -> None:
+        """Галочка «Запускать вместе с Windows»: состояние задачи Планировщика или её создание / удаление."""
+        if os.name != "nt":
+            return self._json(200, {"state": "unavailable", "text": "только в Windows"})
+        from lanmap import autostart
+        try:
+            if on is None:
+                st = autostart.status()
+            else:
+                with self.state.write_lock:
+                    st = autostart.set_enabled(on)
+        except ops.OpError as exc:
+            return self._json(400, {"error": str(exc)})
+        except OSError as exc:
+            return self._json(500, {"error": str(exc)})
+        return self._json(200, {k: st.get(k) for k in ("state", "text")})
+
+    def log_request(self, code="-", size="-") -> None:
+        # в режиме трея лог — файл: обычные запросы (страница спрашивает раз в несколько секунд) не пишем
+        if getattr(self.server, "quiet", False) and (str(code)[:1] in "123" or str(code) == "404"):
+            return
+        super().log_request(code, size)
+
     def log_message(self, fmt: str, *args) -> None:
         # Стандартный журнал печатает строку запроса целиком — вместе с токеном из ссылки. Печатаем без неё.
         if args and isinstance(args[0], str) and " " in args[0]:
@@ -368,6 +391,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/api/"):
             if not self._header_ok():
                 return self._json(403, {"error": "нет доступа"})
+            if url.path == "/api/ping":  # второй запуск проверяет, что по этому порту — LanMap с этим ключом
+                return self._json(200, {"lanmap": True})
+            if url.path == "/api/autostart":
+                return self._autostart(None)
             if url.path == "/api/scan":
                 return self._json(200, self.state.scan_status())
             if url.path == "/api/watch":
@@ -460,6 +487,10 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as exc:
                 return self._json(500, {"error": str(exc)})
             return self._json(200, {"ok": True})
+        if route == "/api/autostart":
+            if not isinstance(body.get("on"), bool):
+                return self._json(400, {"error": "нужно поле on: true или false"})
+            return self._autostart(body["on"])
         monitor = self.state.monitor
         if route == "/api/monitor" and monitor is not None:
             try:
@@ -685,6 +716,7 @@ class Server(ThreadingHTTPServer):
     # В Windows SO_REUSEADDR позволяет занять порт, который уже слушает другая программа, — не нужно
     allow_reuse_address = False
     daemon_threads = True
+    quiet = False  # режим трея: в лог только ошибки запросов
     state: State
 
     def server_close(self) -> None:
