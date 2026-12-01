@@ -3,6 +3,7 @@ from datetime import datetime
 from html import escape
 import json
 
+from lanmap import notify
 from lanmap.monitor import SOURCES, TITLES
 
 
@@ -28,16 +29,55 @@ def _card(event: dict, expanded: bool) -> str:
             f'<summary><b>{title}</b> · {name} <time>{at}</time></summary><dl>{rows}</dl></details>')
 
 
-def render(state: dict, token: str, selected: int | None = None) -> str:
-    events = list(reversed(state["events"]))
-    event = next((item for item in events if item["id"] == selected and item["kind"] != "gap"), None)
+STATES = {"up": "работает", "degraded": "с перебоями", "down": "не работает", "idle": "без трафика",
+          "off": "выключен", "unknown": "нечем проверить"}
+
+
+def _lasted(seconds) -> str | None:
+    if not isinstance(seconds, (int, float)) or seconds < 0:
+        return None
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return "меньше минуты"
+    hours, minutes = divmod(minutes, 60)
+    if not hours:
+        return f"{minutes} мин"
+    return f"{hours} ч {minutes} мин" if minutes else f"{hours} ч"
+
+
+def _journal_card(event: dict, expanded: bool) -> str:
+    at = _when(event["at"])
+    if event["kind"] == "warmup":
+        text = escape(str(event.get("text") or "Перерыв в наблюдении"))
+        return f'<p class="gap"><strong>{text}</strong> · {at}</p>'
+    title = escape(notify.title_of(event))
+    subject = event.get("subject")
+    changed = None
+    if event.get("state") or event.get("prev"):
+        now = STATES.get(event.get("state"), event.get("state") or "—")
+        was = STATES.get(event.get("prev"), event.get("prev") or "—")
+        changed = f"{was} → {now}"
+    fields = event.get("fields") or {}
+    details = [("Что наблюдали", notify.job_name(event.get("job"))), ("Объект", subject), ("Состояние", changed),
+               ("Причина", event.get("cause")), ("Прежнее состояние длилось", _lasted(fields.get("lasted")))]
+    rows = "".join(f"<dt>{label}</dt><dd>{escape(str(value))}</dd>" for label, value in details if value)
+    return (f'<details id="event-{escape(str(event["id"]))}"{" open" if expanded else ""}>'
+            f'<summary><b>{title}</b> <time>{at}</time></summary><dl>{rows}</dl></details>')
+
+
+def render(state: dict, token: str, selected: int | str | None = None, journal_events: list | None = None) -> str:
+    old = [item for item in state["events"]]
+    merged = sorted(old + list(journal_events or []), key=lambda item: item["at"])
+    events = list(reversed(merged))
+    event = next((item for item in events if str(item["id"]) == str(selected)
+                  and item["kind"] not in ("gap", "warmup")), None)
     notice = ""
     if event:
         events.remove(event)
         events.insert(0, event)
     elif selected is not None:
         notice = '<p>Запись уже вышла из журнала. Доступны последние события.</p>'
-    cards = "".join(_card(item, item["id"] == selected) for item in events)
+    cards = "".join((_journal_card if "job" in item else _card)(item, item is event) for item in events)
     if not cards:
         cards = '<p>Здесь появятся новые и вернувшиеся устройства.</p>'
     if state["paused"]:

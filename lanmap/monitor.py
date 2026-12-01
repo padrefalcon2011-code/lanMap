@@ -1,12 +1,23 @@
-"""Лёгкий присмотр: опрос присутствия, история по сетям и журнал для трея."""
+"""Лёгкий присмотр: планировщик заданий, опрос присутствия, история по сетям и журнал для трея.
+
+Monitor — планировщик: у задания (Job) имя, интервал и run(monitor). Задания идут по очереди в одном потоке;
+сбой одного записывается в его problem и не останавливает другие. Новое задание добавляется одной регистрацией:
+monitor.register(Job("internet", 30, run)). Пропуск больше 2× интервала (сон, выключение) или смена сети дают
+прогрев (monitor.warming): автоматы health в это время не объявляют «упало». События заданий — в журнал
+(monitor.journal, lanmap/journal.py), уведомления — через monitor.notify.
+Опрос присутствия — задание «presence»; его история и события пока живут в data/monitor.json, как раньше.
+"""
 from __future__ import annotations
 
 import threading
 import time
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
-from lanmap import ops, registry, routers, scan, snapshot
+from lanmap import health, ops, registry, routers, scan, snapshot
+from lanmap.journal import Journal
 from lanmap.collectors import ScanContext, discovery, live
 from lanmap.util import UserError, data_dir, norm_mac, read_json, read_state, write_json
 
@@ -165,18 +176,123 @@ def observe(state: dict, network: tuple[str, str], source: str, clients: list[di
     return found
 
 
-class Monitor:
-    """Один поток опроса. Уведомления уходят после сохранения журнала."""
+@dataclass
+class Job:
+    """Задание планировщика: run(monitor) раз в interval секунд."""
+    name: str
+    interval: float
+    run: Callable
+    next_at: float = 0.0                   # монотонное время следующего запуска
+    last_run: float | None = None          # монотонное время прошлого запуска
+    last_wall: float | None = None
+    problem: str | None = None             # текст последнего сбоя (None — прошёл)
+    runs: int = 0
+    extra: dict = field(default_factory=dict)
 
-    def __init__(self, notify, poll=None, path: Path | None = None):
+
+class Monitor:
+    """Планировщик присмотра в одном потоке. Уведомления уходят после сохранения журнала."""
+
+    def __init__(self, notify, poll=None, path: Path | None = None, journal: Journal | None = None,
+                 clock=time.monotonic, wall=time.time):
         self.path = path if path is not None else data_dir() / "monitor.json"
         self.notify = notify
         self.poll = poll if poll is not None else Poller()
+        self.journal = journal if journal is not None else Journal(self.path.parent)
+        self.clock = clock
+        self.wall = wall
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.stop = threading.Event()
         self.source = None
         self.problem = None
+        self.jobs: dict[str, Job] = {}
+        self.warm_until: float | None = None
+        self._network = None
+        self.register(Job("presence", INTERVAL, lambda _monitor: self._tick()))
+
+    # --- планировщик ---------------------------------------------------------------------------
+
+    def register(self, job: Job) -> Job:
+        """Добавить задание. Имя — уникальное; первый запуск — сразу."""
+        if job.name in self.jobs:
+            raise ValueError(f"задание {job.name} уже есть")
+        if job.interval <= 0:
+            raise ValueError("интервал задания должен быть больше нуля")
+        self.jobs[job.name] = job
+        self.wake.set()
+        return job
+
+    def kick(self, name: str = "presence") -> None:
+        """Запустить задание при первой возможности (кнопка, смена настроек)."""
+        job = self.jobs.get(name)
+        if job:
+            job.next_at = 0.0
+        self.wake.set()
+
+    def warm(self, seconds: float = health.WARMUP, why: str | None = None) -> None:
+        """Прогрев: старт, сон, смена сети — автоматы health пока не объявляют «упало»."""
+        now = self.clock()
+        self.warm_until = max(self.warm_until or now, now + seconds)
+        if why:
+            try:
+                self.journal.write("monitor", None, "warmup", text=why)
+            except OSError:
+                pass
+
+    def warming(self, now: float | None = None) -> bool:
+        now = self.clock() if now is None else now
+        return self.warm_until is not None and now < self.warm_until
+
+    def feed(self, job: str, subject: str, state: health.Health, result: str, cause: str | None = None,
+             rtt_ms: float | None = None, text=None) -> health.Step:
+        """Наблюдение задания → автомат (с прогревом планировщика) → почасовой итог и событие в журнал.
+        text(step) — человеческий текст события. Тревожные шаги уходят в notify одним списком на вызов."""
+        now = self.clock()
+        if self.warming(now):
+            state.warm(now, self.warm_until - now)
+        step = state.feed(result, now, cause)
+        try:
+            self.journal.sample(job, subject, result, rtt_ms)
+            if step.kind:
+                event = self.journal.write(job, subject, step.kind, state=step.state, prev=step.prev,
+                                           cause=step.cause, text=text(step) if text else None,
+                                           fields={"alarm": step.alarm, "lasted": step.lasted})
+                if step.alarm:
+                    self.notify([event])
+        except OSError:
+            pass
+        return step
+
+    def run_due(self) -> float:
+        """Запустить задания, чей срок подошёл. Возвращает, сколько секунд ждать до следующего."""
+        now, wall = self.clock(), self.wall()
+        resumed = None
+        for job in self.jobs.values():
+            if job.last_run is None or now < job.next_at:
+                continue
+            # Сон и выключение: монотонные часы Windows могут не идти во сне, поэтому смотрим и на настенные
+            missed = max(now - job.last_run, wall - (job.last_wall if job.last_wall is not None else wall))
+            if missed > 2 * job.interval:
+                resumed = max(resumed or 0.0, missed)
+        if resumed is not None:
+            self.warm(why=f"Перерыв в наблюдении {resumed / 60:.0f} мин: сон, выключение или пауза")
+        for job in list(self.jobs.values()):
+            if self.stop.is_set():
+                break
+            now = self.clock()
+            if now < job.next_at:
+                continue
+            job.last_run, job.last_wall, job.runs = now, self.wall(), job.runs + 1
+            job.next_at = now + job.interval
+            try:
+                job.run(self)
+                job.problem = None
+            except Exception as exc:
+                job.problem = (str(exc) if isinstance(exc, (UserError, OSError))
+                               else f"Сбой задания ({type(exc).__name__})")
+        now = self.clock()
+        return max(0.0, min((j.next_at for j in self.jobs.values()), default=now + INTERVAL) - now)
 
     def _load(self) -> dict:
         state = read_state(self.path, _initial())
@@ -212,7 +328,7 @@ class Monitor:
                 _gap(state, time.time())
             write_json(self.path, state)
         if paused is not None:
-            self.wake.set()
+            self.kick("presence")
 
     def _tick(self) -> None:
         with self.lock:
@@ -238,19 +354,32 @@ class Monitor:
             write_json(self.path, state)
             self.problem = None
             self.source = source
+            changed_network = self._network is not None and self._network != network
+            self._network = network
+        if changed_network:
+            self.warm(why="Сменилась сеть")
         if new:
             self.notify(new)
 
     def run(self) -> None:
+        try:
+            self.journal.prune()
+        except OSError:
+            pass
+        self.warm()  # старт — прогрев без записи в журнал
         while not self.stop.is_set():
             self.wake.clear()
-            try:
-                self._tick()
-            except Exception as exc:
+            wait = self.run_due()
+            presence = self.jobs.get("presence")
+            if presence and presence.problem:
                 with self.lock:
                     self.source = None
-                    self.problem = str(exc) if isinstance(exc, (UserError, OSError)) else f"Ошибка присмотра ({type(exc).__name__})"
-            self.wake.wait(INTERVAL)
+                    self.problem = presence.problem
+            self.wake.wait(wait)
+        try:
+            self.journal.flush()
+        except OSError:
+            pass
 
     def close(self) -> None:
         self.stop.set()
@@ -259,4 +388,4 @@ class Monitor:
     def refresh_router(self) -> None:
         if isinstance(self.poll, Poller):
             self.poll.router_changed.set()
-        self.wake.set()
+        self.kick("presence")

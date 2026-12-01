@@ -344,7 +344,10 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(url.query)
             given = query.get("t", [""])[0]
             event = query.get("e", [""])[0] if url.path == "/monitor" else ""
-            event = int(event) if re.fullmatch(r"[0-9]{1,18}", event) else None
+            if re.fullmatch(r"[0-9]{1,18}", event):
+                event = int(event)
+            else:
+                event = event if re.fullmatch(r"[0-9a-f]{6,24}", event) else None
             if given:
                 if not token_ok(given, self.state.token):
                     return self._text(403, "Ссылка устарела: открой новую из окна python -m lanmap serve.")
@@ -355,7 +358,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._text(403, "Нет доступа. Открой ссылку, которую напечатал python -m lanmap serve.")
             if url.path == "/monitor":
                 from lanmap.monitor_page import render
-                html = render(monitor.status(), self.state.token, event)
+                try:
+                    journal_events = monitor.journal.read(limit=250)
+                except OSError:
+                    journal_events = []
+                html = render(monitor.status(), self.state.token, event, journal_events)
                 return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
             return self._page()
         if url.path.startswith("/api/"):
@@ -657,7 +664,7 @@ def make_server(port: int = DEFAULT_PORT, token: str | None = None, live_setup=N
     return httpd
 
 
-def url_for(httpd: Server, path: str = "/", event: int | None = None) -> str:
+def url_for(httpd: Server, path: str = "/", event: int | str | None = None) -> str:
     params = {"t": httpd.state.token}
     if event is not None:
         params["e"] = str(event)

@@ -21,7 +21,10 @@ build.build   ─► devices.make_model ─► identify.resolve ─► security 
 | Вход | `lanmap/cli.py`, `lanmap/__main__.py` | Командная строка `python -m lanmap <команда>` |
 | | `lanmap/server.py` | Локальный веб-интерфейс (`serve`): токен, проверка `Host`, API для кнопок отчёта |
 | | `lanmap/tray.py` | Значок Windows, меню и уведомления. Сервер запускает по `POST /api/tray` после нажатия «Свернуть в трей» |
-| | `lanmap/monitor.py`, `lanmap/monitor_page.py` | Фоновый опрос устройств, история по подсети и MAC шлюза, журнал `/monitor`, настройки `/api/monitor` |
+| | `lanmap/monitor.py`, `lanmap/monitor_page.py` | Планировщик присмотра (`Monitor.register(Job(имя, интервал, run))`, прогрев после сна и смены сети, `Monitor.feed` — наблюдение → автомат → журнал → уведомление), задание `presence` (опрос устройств, история по подсети и MAC шлюза), журнал `/monitor`, настройки `/api/monitor` |
+| | `lanmap/health.py` | Автомат состояний без «дребезга» (Р2): up / degraded / down / idle / off / unknown, чувствительность, быстрые перепроверки, прогрев, «нестабилен» |
+| | `lanmap/journal.py` | Журнал событий и почасовые итоги (Р3), доступность, хранение 13 месяцев |
+| | `lanmap/notify.py` | Диспетчер уведомлений (Р4): одно на объект за 10 минут, сводка, категории |
 | | `lanmap/ops.py` | Действия владельца, общие для CLI и сервера: подписать, отметить, перепроверить, войти в роутер |
 | Сбор | `lanmap/scan.py` | Порядок этапов среза, паспорт полноты (`Passport`), папка среза |
 | | `lanmap/netinfo.py` | Сети компьютера, выбор интерфейса (Windows) |
@@ -100,7 +103,9 @@ build.build   ─► devices.make_model ─► identify.resolve ─► security 
 | `registry.json` | подписи устройств | `registry.save`, `ops.sign` |
 | `findings.json` | статусы находок и итоги перепроверок | `security.set_status`, `security.record_recheck` |
 | `checklist.json` | отметки E6, E8 | `checklist.set_mark` |
-| `monitor.json` | порог возвращения, пауза, последние наблюдения по сетям и до 250 событий журнала | `monitor.Monitor` |
+| `monitor.json` | порог возвращения, пауза, последние наблюдения по сетям и до 250 событий журнала (задание `presence`) | `monitor.Monitor` |
+| `journal/<ГГГГ-ММ>.jsonl` | события всех заданий присмотра `{id, at, job, subject, kind, state, prev, cause, text, fields}`, только дописываются | `journal.Journal.write` |
+| `stats/<задание>-<ГГГГ-ММ>.jsonl` | почасовые итоги `{hour, subject, ok, fail, unknown, rtt_med}` | `journal.Journal.sample` |
 | `fingerprints/*.json` | свои правила опознания (`ai.json` — из «Разобрать с ИИ») | владелец, `ops.ai_apply` |
 | `oui.txt` | база производителей | `oui` |
 | `external/` | отчёты по срезам, принесённым извне | `build` |

@@ -11,7 +11,7 @@ import webbrowser
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from lanmap import monitor, server
+from lanmap import monitor, notify, server
 from lanmap.util import UserError
 
 WM_TRAY = 0x8001
@@ -102,9 +102,10 @@ def _single_instance(path):
 class Tray:
     def __init__(self, httpd):
         self.httpd = httpd
-        self.watcher = monitor.Monitor(self.notify)
         self.messages = queue.SimpleQueue()
         self.events = queue.SimpleQueue()
+        self.dispatcher = notify.Dispatcher(self.events.put)
+        self.watcher = monitor.Monitor(self.dispatcher.submit)
         self.stopped = threading.Event()
         self.ready = threading.Event()
         self.error = None
@@ -137,18 +138,12 @@ class Tray:
     def _open(self, journal=False, event_id=None):
         webbrowser.open(server.url_for(self.httpd, "/monitor" if journal else "/", event_id))
 
-    def notify(self, events: list[dict]) -> None:
-        self.events.put(events)
-
-    def _announce(self, events):
+    def _announce(self, items):
         self.icon.flags = NIF_INFO
         # В системном уведомлении только вид события. Детали видны в защищённом журнале.
-        if len(events) == 1:
-            self.current_event = events[0]["id"]
-            self.icon.title = monitor.TITLES[events[0]["kind"]]
-        else:
-            self.current_event = None
-            self.icon.title = f"События в сети · {len(events)}"
+        # items — от notify.Dispatcher: [{"id": ..., "title": ...}], заголовок уже без IP и MAC.
+        self.current_event = items[0]["id"] if len(items) == 1 else None
+        self.icon.title = items[0]["title"] if len(items) == 1 else f"События в сети · {len(items)}"
         self.icon.text = "Открыть журнал LanMap"
         self.icon.info_flags = 1  # NIIF_INFO
         _notify_icon(NIM_MODIFY, c.byref(self.icon))
