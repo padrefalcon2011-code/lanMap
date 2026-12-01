@@ -35,6 +35,8 @@ def _dur(seconds) -> str:
 def event_text(name: str | None, step: health.Step, router: bool = False) -> str:
     """Заголовок события без адресов: «VPN «Работа» не работает: …», «VPN «Работа» снова работает, лежал 3 мин»."""
     if router:
+        if step.kind == "up" and step.prev != "down":
+            return "Роутер на связи"
         return {"down": "Роутер недоступен — туннели роутера не проверить",
                 "up": "Роутер снова на связи", "unknown": "Роутер: нечем проверить"}.get(step.kind or "", "Роутер")
     who = f"VPN «{name}»" if name else "VPN"
