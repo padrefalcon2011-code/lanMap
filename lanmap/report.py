@@ -1085,8 +1085,8 @@ def _summary(model: dict) -> str:
                          f'{icon("arrow", "s")}</button>')
         else:
             cards.append(f'<button class="alert ok" data-kpi="security"><span class="aico">{icon("check")}</span>'
-                         f'<span class="atext"><b>Открытых находок нет</b><span class="amore">проверки безопасности — '
-                         f'в разделе ниже</span></span></button>')
+                         f'<span class="atext"><b>Открытых находок нет</b><span class="amore">проверки — '
+                         f'в разделе «Безопасность»</span></span></button>')
 
     def kpi(key: str, ico: str, big: str, label: str, cls: str = "", sub: str = "") -> None:
         cards.append(f'<button class="kpi {cls}" data-kpi="{key}"><span class="ico">{ico}</span><span><b>{big}</b>'
@@ -1132,6 +1132,10 @@ def _legend() -> str:
             f'{icon("chevron", "chev")}</summary><div class="panel-body legend">{cells}</div></details>')
 
 
+def _nav_badge(n: int, cls: str) -> str:
+    return f'<em class="nb {cls}">{n}</em>' if n else ""
+
+
 def render(model: dict) -> str:
     meta = model["meta"]
     iface = meta.get("interface", {})
@@ -1170,31 +1174,8 @@ def render(model: dict) -> str:
     map_btn = (f'<button class="tip-l" data-view="map" {tip("Карта: кто куда подключён")}>{icon("devices", "s")}</button>'
                if mapped else "")
 
-    return f"""<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LanMap — срез {e(model['snapshot'])}</title>
-<script>{PREFS_HEAD_JS}</script><style>{CSS}</style></head><body>
-{ICONS}
-<div class="wrap">
-<header>
-  <div class="top">
-    <h1>{icon("devices", "l")}Сеть {e(iface.get('network', '?'))}</h1>
-    <span class="when">{e(started)}</span>
-    <button class="age" id="age" data-started="{e(meta.get("started", ""))}" hidden>{icon("refresh", "s")}<span></span></button>
-    <span class="spacer"></span>
-    <span id="scanst" class="scanst" hidden></span>
-    <button class="iconbtn live-only findbtn" id="find" {tip("Найти устройство: выключи или включи его — увидишь, какое это")}>{icon("search", "s")}<span>Найти устройство</span></button>
-    <!-- tray-controls -->
-    <button class="iconbtn live-only scanbtn" id="scan" {tip("Сделать новый срез сети")}>{icon("refresh", "s")}<span>Срез</span></button>
-    <button class="iconbtn askbtn tip-l" id="askai" data-askai="{live({"text": askai_mod.text(model), "raw": askai_mod.raw(model)})}" {tip("Обезличенный отчёт для чата с ИИ")}>{icon("bot", "s")}<span>Спросить ИИ</span></button>
-    <button class="iconbtn live-only tip-l" id="setup" {tip("Настройка: база производителей, вход в роутер, паспорт роутера")}>{icon("gear", "s")}</button>
-    {prefs_html()}
-    <button class="iconbtn live-only quitbtn tip-l" id="quit" {tip("Выключить LanMap и закрыть вкладку")}>{icon("power", "s")}</button>
-  </div>
-  {_about(model)}
-  {_summary(model)}
-</header>
-<div class="bar">
+    secs = [("overview", "grid", "Обзор", f"{_about(model)}{_summary(model)}", "")]
+    network = f"""<div class="bar">
   <label class="search">{icon("search", "s")}<input id="q" type="search" placeholder="IP, MAC, имя, порт…" autocomplete="off"></label>
   <span class="seg quick" role="group" aria-label="Показать">
     <button data-quick="" class="on">Все</button>{new_btn}{find_btn}
@@ -1222,14 +1203,60 @@ def render(model: dict) -> str:
   <button class="iconbtn tip-l" id="expand" {tip("Развернуть / свернуть все")}>{icon("expand", "s")}</button>
 </div>
 <main data-map="{1 if mapped else 0}">{_map(model) if mapped else ""}{''.join(sections)}<p id="empty" class="note hidden">{icon("search", "s")}Ничего не найдено.</p></main>
-<div class="panels">
-{_security(model)}
-{_changes(model)}
-{_forwards(model)}
-{_checklist(model)}
-{_legend()}
-</div>
+{_legend()}"""
+    secs.append(("network", "devices", "Сеть", network, ""))
+    sec_open = sec_mod.open_findings(model.get("security"))
+    fw_count = len(fw_mod.merged(model))
+    new_count = sum(1 for items in ((changes or {}).get("by_key") or {}).values() for x in items if x["what"] == "new")
+    for key, ico, title, body, badge in (
+            ("security", "shield", "Безопасность", _security(model),
+             _nav_badge(len(sec_open), "crit" if any(f["priority"] == 1 for f in sec_open) else "warn")),
+            ("changes", "delta", "Изменения", _changes(model), _nav_badge(new_count, "add")),
+            ("doors", "globe", "Двери из интернета", _forwards(model), _nav_badge(fw_count, "crit")),
+            ("order", "check", "Порядок", _checklist(model), "")):
+        if body:
+            secs.append((key, ico, title, body, badge))
+    nav = "".join(
+        f'<a class="nav" href="#{k}" data-go="{k}" data-title="{e(t)}" aria-label="{e(t)}" title="{e(t)}">'
+        f'{icon(ico)}<span>{e(t)}</span>{badge}</a>' for k, ico, t, _, badge in secs)
+    body = "".join(f'<section class="sec{" on" if i == 0 else ""}" data-sec="{k}" aria-label="{e(t)}">{html_}</section>'
+                   for i, (k, _, t, html_, _) in enumerate(secs))
+
+    return f"""<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LanMap — срез {e(model['snapshot'])}</title>
+<script>{PREFS_HEAD_JS}</script><style>{CSS}</style></head><body>
+{ICONS}
+<div class="app" id="app">
+<aside class="sidebar" id="side" aria-label="Разделы">
+  <div class="brand"><span class="logo">{icon("devices", "s")}</span><span>LanMap</span></div>
+  <nav class="navs" id="sidenav">{nav}<!-- nav-journal --></nav>
+  <button class="nav navmini" id="navmini" type="button" aria-label="Свернуть панель" title="Свернуть панель">{icon("chevron", "chev")}<span>Свернуть</span></button>
+</aside>
+<div class="scrim" id="scrim" hidden></div>
+<div class="content">
+<div class="wrap">
+<header>
+  <div class="top">
+    <button class="iconbtn navbtn" id="navbtn" type="button" aria-controls="side" aria-expanded="false" aria-label="Разделы">{icon("list", "s")}</button>
+    <h1 id="sectitle">{e(secs[0][2])}</h1>
+    <span class="when">Сеть {e(iface.get('network', '?'))} · {e(started)}</span>
+    <button class="age" id="age" data-started="{e(meta.get("started", ""))}" hidden>{icon("refresh", "s")}<span></span></button>
+    <span class="spacer"></span>
+    <span id="scanst" class="scanst" hidden></span>
+    <button class="iconbtn live-only findbtn" id="find" {tip("Найти устройство: выключи или включи его — увидишь, какое это")}>{icon("search", "s")}<span>Найти устройство</span></button>
+    <!-- tray-controls -->
+    <button class="iconbtn live-only scanbtn" id="scan" {tip("Сделать новый срез сети")}>{icon("refresh", "s")}<span>Срез</span></button>
+    <button class="iconbtn askbtn tip-l" id="askai" data-askai="{live({"text": askai_mod.text(model), "raw": askai_mod.raw(model)})}" {tip("Обезличенный отчёт для чата с ИИ")}>{icon("bot", "s")}<span>Спросить ИИ</span></button>
+    <button class="iconbtn live-only tip-l" id="setup" {tip("Настройка: база производителей, вход в роутер, паспорт роутера")}>{icon("gear", "s")}</button>
+    {prefs_html()}
+    <button class="iconbtn live-only quitbtn tip-l" id="quit" {tip("Выключить LanMap и закрыть вкладку")}>{icon("power", "s")}</button>
+  </div>
+</header>
+{body}
 <footer>LanMap {e(meta.get('lanmap_version', ''))} · только чтение сети · отчёт содержит личные данные, не публикуй его</footer>
+</div>
+</div>
 </div>
 <script type="application/json" id="aiprompt">{_script_json({"prompt": aiparse_mod.PROMPT})}</script>
 {_advice_assets()}

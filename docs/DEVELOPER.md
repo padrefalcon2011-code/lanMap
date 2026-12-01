@@ -56,7 +56,7 @@ build.build   ─► devices.make_model ─► identify.resolve ─► security 
 | | `lanmap/actions.py`, `lanmap/launch.py`, `lanmap/linktest.py` | Что можно сделать с устройством; запуск программ; тест связи |
 | | `lanmap/ports.py` | Список портов и имена служб |
 | Отчёт | `lanmap/build.py` | Модель среза → `devices.json` и `report.html` |
-| | `lanmap/report.py`, `lanmap/report_assets.py`, `lanmap/report_icons.py` | HTML, стили и JS, значки; дизайн-система — `report_assets.LIGHT`/`DARK`/`SHAPE` → `THEME_CSS`, переключатели темы и шрифта `prefs_html()` + `PREFS_HEAD_JS`/`PREFS_JS` (ключи `lanmap.theme`, `lanmap.font`), общие с `/monitor` |
+| | `lanmap/report.py`, `lanmap/report_assets.py`, `lanmap/report_icons.py` | HTML, стили и JS, значки; дизайн-система — `report_assets.LIGHT`/`DARK`/`SHAPE` → `THEME_CSS`, переключатели темы и шрифта `prefs_html()` + `PREFS_HEAD_JS`/`PREFS_JS` (ключи `lanmap.theme`, `lanmap.font`), общие с `/monitor`; каркас — боковая панель и разделы `section.sec[data-sec]`, переходы `reveal`/`go` в `JS` |
 | Обмен | `lanmap/share.py`, `lanmap/anonymize.py` | Обезличенный рассказ об устройстве («Помочь опознать») |
 | | `lanmap/askai.py` | Обезличенные промты по всему отчёту и по одному решению (`Advice`, кнопки `data-advice`) |
 | | `lanmap/aiparse.py` | Промт для опознания устройства и проверка ответа |

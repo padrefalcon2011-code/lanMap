@@ -396,10 +396,17 @@ class Handler(BaseHTTPRequestHandler):
         if os.name == "nt" and "<!-- tray-controls -->" in html:
             from lanmap.report_assets import TRAY_JS
             tray_controls = '<button class="iconbtn" id="tray" type="button">Свернуть в трей</button>'
-            if self.state.monitor is not None:
-                tray_controls += '<a id="tray-journal" href="/monitor">Журнал присмотра</a>'
             tray_controls += '<span id="tray-status" class="scanst" role="status"></span>'
             html = html.replace("<!-- tray-controls -->", tray_controls, 1)
+            if self.state.monitor is not None:
+                # журнал присмотра — пункт боковой панели; на первой странице панели нет — рядом с кнопкой трея
+                journal = ('<a class="nav" id="tray-journal" href="/monitor" title="Журнал присмотра" '
+                           'aria-label="Журнал присмотра"><svg class="i" aria-hidden="true"><use href="#i-journal"/></svg>'
+                           '<span>Журнал присмотра</span></a>')
+                if "<!-- nav-journal -->" in html:
+                    html = html.replace("<!-- nav-journal -->", journal, 1)
+                else:
+                    html = html.replace('<span id="tray-status"', journal + '<span id="tray-status"', 1)
             html = html.replace("</body>", f"<script>{TRAY_JS}</script></body>", 1)
         boot = f"<script>window.LANMAP={json.dumps({'token': self.state.token})};</script>"
         html = html.replace("<head>", "<head>" + boot, 1) if "<head>" in html else boot + html

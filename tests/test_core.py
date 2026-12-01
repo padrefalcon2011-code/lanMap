@@ -878,6 +878,32 @@ class ChangesTest(unittest.TestCase):
             self.assertIn(text, page)
         bare = model([rdev(MAC_B, "192.0.2.10", "camera")])
         self.assertIn("Сеть", render(bare))
+        # каркас (D2): у каждого раздела — пункт боковой панели, разделы без данных не показываются
+        import re
+        for html, want in ((page, ["overview", "network", "security", "changes", "doors"]),
+                           (render(bare), ["overview", "network"])):
+            secs = re.findall(r'<section class="sec[^"]*" data-sec="(\w+)"', html)
+            self.assertEqual(secs, want)
+            self.assertEqual(re.findall(r'class="nav" href="#(\w+)" data-go="\1"', html), want)
+            self.assertEqual(html.count('<section class="sec on"'), 1)
+            self.assertIn("<!-- nav-journal -->", html)
+        # панели живут в своих разделах: ссылки #sec-… и data-kpi находят их по id
+        for sec, pid in (("security", "security"), ("changes", "changes"), ("doors", "doors")):
+            start = page.index(f'data-sec="{sec}"')
+            self.assertLess(start, page.index(f'id="{pid}"'))
+        self.assertLess(page.index('data-sec="network"'), page.index('id="legend"'))
+        self.assertLess(page.index('data-sec="overview"'), page.index('class="alert p1"'))
+        self.assertIn('<em class="nb crit">', page)
+
+    def test_layout_classes_unique(self):
+        """Классы каркаса не совпадают с классами остального отчёта: .side и .mini уже были заняты картой
+        и чек-листом, и панель ломалась."""
+        import re
+        from lanmap.report_assets import CSS
+        a, b = CSS.index("/* каркас (D2)"), CSS.index("/* шапка */")
+        mine = set(re.findall(r"\.([a-z][\w-]*)", CSS[a:b]))
+        other = set(re.findall(r"\.([a-z][\w-]*)", CSS[:a] + CSS[b:]))
+        self.assertEqual(mine & other, {"add", "chev", "iconbtn", "on", "panel", "warn"})
 
 
 class MapTest(unittest.TestCase):
