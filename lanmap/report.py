@@ -23,7 +23,7 @@ from lanmap.recheck import SUPPORTED as RECHECKABLE
 from lanmap import devices as dev_mod
 from lanmap.devices import CERT_SOON, connection_text
 from lanmap.identify import GROUPS, LEVEL_NAMES, TYPES
-from lanmap.report_assets import ASK_JS, CSS, ICONS, JS, SETUP_JS
+from lanmap.report_assets import ASK_JS, CSS, ICONS, JS, PREFS_HEAD_JS, PREFS_JS, SETUP_JS, prefs_html
 
 SOURCE_NAMES = {
     "registry": "реестр владельца", "upnp": "UPnP", "onvif": "ONVIF", "mdns": "mDNS", "netbios": "NetBIOS",
@@ -1173,7 +1173,7 @@ def render(model: dict) -> str:
     return f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LanMap — срез {e(model['snapshot'])}</title>
-<style>{CSS}</style></head><body>
+<script>{PREFS_HEAD_JS}</script><style>{CSS}</style></head><body>
 {ICONS}
 <div class="wrap">
 <header>
@@ -1188,7 +1188,7 @@ def render(model: dict) -> str:
     <button class="iconbtn live-only scanbtn" id="scan" {tip("Сделать новый срез сети")}>{icon("refresh", "s")}<span>Срез</span></button>
     <button class="iconbtn askbtn tip-l" id="askai" data-askai="{live({"text": askai_mod.text(model), "raw": askai_mod.raw(model)})}" {tip("Обезличенный отчёт для чата с ИИ")}>{icon("bot", "s")}<span>Спросить ИИ</span></button>
     <button class="iconbtn live-only tip-l" id="setup" {tip("Настройка: база производителей, вход в роутер, паспорт роутера")}>{icon("gear", "s")}</button>
-    <button class="iconbtn tip-l" id="theme" {tip("Светлая / тёмная тема")}>{icon("sun", "s")}{icon("moon", "s")}</button>
+    {prefs_html()}
     <button class="iconbtn live-only quitbtn tip-l" id="quit" {tip("Выключить LanMap и закрыть вкладку")}>{icon("power", "s")}</button>
   </div>
   {_about(model)}
@@ -1233,7 +1233,7 @@ def render(model: dict) -> str:
 </div>
 <script type="application/json" id="aiprompt">{_script_json({"prompt": aiparse_mod.PROMPT})}</script>
 {_advice_assets()}
-<script>{SETUP_JS}{JS}</script>
+<script>{PREFS_JS}{SETUP_JS}{JS}</script>
 </body></html>"""
 
 
@@ -1242,10 +1242,10 @@ def empty_page() -> str:
     return f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LanMap — первый запуск</title>
-<style>{CSS}</style></head><body>
+<script>{PREFS_HEAD_JS}</script><style>{CSS}</style></head><body>
 {ICONS}
 <div class="first">
-<div class="top"><h1>{icon("devices", "l")}LanMap</h1><span class="spacer"></span><!-- tray-controls -->
+<div class="top"><h1>{icon("devices", "l")}LanMap</h1><span class="spacer"></span>{prefs_html()}<!-- tray-controls -->
 <button class="iconbtn quitbtn" id="quit" title="Выключить LanMap" aria-label="Выключить LanMap">{icon("power", "s")}</button></div>
 <p class="muted">Срезов ещё нет. Два шага настройки необязательны, но с ними устройства опознаются лучше.
 Программа только читает сеть и ничего не меняет на устройствах.</p>
@@ -1254,7 +1254,7 @@ def empty_page() -> str:
 <span id="st" class="scanst"></span></div>
 </div>
 {_advice_assets()}
-<script>{SETUP_JS}
+<script>{PREFS_JS}{SETUP_JS}
 (function(){{const L=window.LANMAP;if(!L)return;
 window.lanmapSetup.mount(document.getElementById('setupbox'),true);
 const st=document.getElementById('st'),go=document.getElementById('go');

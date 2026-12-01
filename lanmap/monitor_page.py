@@ -4,6 +4,7 @@ from html import escape
 import json
 
 from lanmap import notify, probe
+from lanmap.report_assets import ICONS, PREFS_HEAD_JS, PREFS_JS, THEME_CSS, prefs_html
 from lanmap.monitor import SOURCES, TITLES
 
 
@@ -118,22 +119,28 @@ def render(state: dict, token: str, selected: int | str | None = None, journal_e
     checks = _internet((state.get("checks") or {}).get("internet"), probe.GUARD.targets())
     return f'''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Присмотр за сетью · LanMap</title><style>
-:root{{color-scheme:light dark}} body{{font:16px/1.5 system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem}}
+<title>Присмотр за сетью · LanMap</title><script>{PREFS_HEAD_JS}</script><style>{THEME_CSS}
+body{{margin:0;background:var(--bg);color:var(--fg);font:1rem/1.5 system-ui,"Segoe UI",sans-serif}}
+.page{{max-width:48rem;margin:2rem auto;padding:0 1rem}}
+nav{{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}} nav .spacer{{flex:1}} a{{color:var(--accent)}}
 h1{{line-height:1.15}} .bar{{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center}} form{{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}}
-button,input{{font:inherit}} input{{width:5ch}} details,.gap{{border-block-start:1px solid GrayText;margin:0;padding:.75rem 0}}
-summary{{cursor:pointer}} time{{color:GrayText;white-space:nowrap}} dl{{margin:.75rem 0 .25rem 1.1rem}}
-dt{{font-weight:600}} dd{{margin:0 0 .4rem;overflow-wrap:anywhere}}
-.checks{{display:flex;flex-wrap:wrap;gap:.5rem}} .pill{{border:1px solid GrayText;border-radius:1rem;padding:.2rem .8rem;font-weight:600}}
-.pill.up{{border-color:#2e7d32}} .pill.down{{border-color:#c62828}} .pill.degraded{{border-color:#ef6c00}}
-.why{{color:GrayText;margin:.25rem 0}}
-</style></head><body><nav><a href="/">Отчёт LanMap</a></nav><h1>Присмотр за сетью</h1>
+button,input{{font:inherit;color:inherit}} input{{width:5ch;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.2rem .4rem}}
+.bar button{{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-s);padding:.3rem .8rem;cursor:pointer}}
+.bar button:hover{{border-color:var(--accent);color:var(--accent)}}
+details,.gap{{border-block-start:1px solid var(--line);margin:0;padding:.75rem 0}}
+summary{{cursor:pointer}} time{{color:var(--muted);white-space:nowrap}} dl{{margin:.75rem 0 .25rem 1.1rem}}
+dt{{font-weight:600}} dd{{margin:0 0 .4rem;overflow-wrap:anywhere;color:var(--muted)}}
+.checks{{display:flex;flex-wrap:wrap;gap:.5rem}} .pill{{border:1px solid var(--line);background:var(--card);border-radius:1rem;padding:.2rem .8rem;font-weight:600}}
+.pill.up{{border-color:var(--good);background:var(--good-soft)}} .pill.down{{border-color:var(--crit);background:var(--crit-soft)}}
+.pill.degraded{{border-color:var(--warn);background:var(--warn-soft)}}
+.why{{color:var(--muted);margin:.25rem 0}}
+</style></head><body>{ICONS}<div class="page"><nav><a href="/">Отчёт LanMap</a><span class="spacer"></span>{prefs_html()}</nav><h1>Присмотр за сетью</h1>
 <p>{escape(status)}</p>{checks}<div class="bar"><button type="button" id="toggle">{button}</button>
 <form id="settings"><label for="days">Сообщать о возвращении через</label>
 <input id="days" type="number" min="1" max="365" value="{state['return_days']}" required> дней
 <button>Сохранить</button></form></div><p id="message" role="status"></p>
-<h2>Журнал</h2>{notice}{cards}
-<script>
+<h2>Журнал</h2>{notice}{cards}</div>
+<script>{PREFS_JS}
 const message = document.getElementById('message');
 async function save(fields) {{
   try {{
