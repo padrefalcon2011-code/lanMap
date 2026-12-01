@@ -383,11 +383,14 @@ def _peers_summary(peers: list) -> dict:
             "peers": len(peers), "peers_online": sum(1 for p in peers if p.get("online"))}
 
 
-def from_router(t: dict) -> dict:
-    """Туннель роутера (общий формат routers) → общий вид V3."""
+def from_router(t: dict, routes: dict | None = None) -> dict:
+    """Туннель роутера (общий формат routers) → общий вид V3. routes — таблицы и клиенты роутера (RouterSource):
+    по ним поле users — кто ходит через туннель (у сервера VPN не считается: его клиенты — пиры)."""
     s = _peers_summary(t.get("peers") or [])
     kind = "amneziawg" if t.get("kind") == "wireguard" and t.get("amnezia") else t.get("kind")
+    users = tunnel_users(t["id"], routes, t.get("address")) if t.get("role") != "server" else None
     return {"id": f"router:{t['id']}", "where": "router", "iface": t["id"], "kind": kind, "role": t.get("role"),
+            "users": users,
             "label": t.get("label"), "enabled": t.get("enabled"), "link": t.get("link"),
             "address": bool(t.get("address")), "uptime_s": t.get("uptime_s"), "if_index": None,
             "confidence": "known", "default_route": False,
@@ -445,6 +448,59 @@ def router_route(routes: dict | None, ip: str, policy: str | None = None) -> str
             if best is None or key > best[0]:
                 best = (key, r["iface"])
     return best[1] if best else None
+
+
+def _table_mode(rows: list, iface: str, own: str | None) -> tuple[str | None, int]:
+    """Что таблица маршрутов отдаёт туннелю: ("full", 0) — путь по умолчанию (весь интернет), ("part", N) — только
+    N направлений, (None, 0) — ничего. Маршрут в подсеть самого туннеля (адрес туннеля внутри) не считается."""
+    defaults = [r for r in rows if r.get("dest") == "0.0.0.0/0" and r.get("iface")]
+    if defaults and min(defaults, key=lambda r: r.get("metric") or 0)["iface"] == iface:
+        return "full", 0
+    try:
+        mine = ipaddress.ip_address(own) if own else None
+    except ValueError:
+        mine = None
+    part = 0
+    for r in rows:
+        if r.get("iface") != iface or r.get("dest") == "0.0.0.0/0":
+            continue
+        try:
+            net = ipaddress.ip_network(r["dest"], strict=False)
+        except (KeyError, ValueError):
+            continue
+        if mine is None or mine.version != net.version or mine not in net:
+            part += 1
+    return ("part", part) if part else (None, 0)
+
+
+def tunnel_users(iface: str, routes: dict | None, own: str | None = None) -> dict | None:
+    """Кто из клиентов роутера ходит через его туннель iface — по таблицам политик и основной таблице.
+    {"policies": [{id, name, mode, routes}] — политики, которые ведут в туннель;
+     "users": [{mac, name, active, policy, mode}] — клиенты этих политик поимённо;
+     "rest": {mode, routes, count, online} | None — клиенты без своей политики (основная таблица): их много,
+     поэтому только числом}. Таблиц или клиентов роутер не дал — None (нечем проверить)."""
+    if not routes or routes.get("hosts") is None:
+        return None
+    tables = routes.get("tables") or {}
+    names = routes.get("names") or {}
+    modes = {pid: _table_mode(rows, iface, own) for pid, rows in tables.items()}
+    rest_mode, rest_routes = _table_mode(routes.get("main") or [], iface, own)
+    users, rest = [], []
+    for h in routes["hosts"]:
+        pid = h.get("policy")
+        if pid not in tables:  # без политики или политика без таблицы — основная таблица (как router_route)
+            rest.append(h)
+            continue
+        mode = modes[pid][0]
+        if mode:
+            users.append({"mac": h.get("mac"), "name": h.get("name"), "active": bool(h.get("active")),
+                          "policy": names.get(pid) or pid, "mode": mode})
+    users.sort(key=lambda u: (not u["active"], u["mode"] != "full", (u["name"] or "").lower(), u["mac"] or ""))
+    return {"policies": [{"id": pid, "name": names.get(pid) or pid, "mode": m, "routes": n}
+                         for pid, (m, n) in modes.items() if m],
+            "users": users,
+            "rest": {"mode": rest_mode, "routes": rest_routes, "count": len(rest),
+                     "online": sum(1 for h in rest if h.get("active"))} if rest_mode and rest else None}
 
 
 def route_kind(t: dict, ip: str | None, ctx: dict) -> str | None:
@@ -841,7 +897,7 @@ class Engine:
 
         tunnels: list[dict] = []
         if router_ok:
-            tunnels += [from_router(t) for t in router.get("tunnels") or []]
+            tunnels += [from_router(t, ctx["routes"]) for t in router.get("tunnels") or []]
         if pc is not None:
             tunnels += [from_pc(t) for t in pc.get("tunnels") or []]
         tunnels += [from_manual(m) for m in settings["manual"]]
@@ -1000,7 +1056,7 @@ def snapshot_raw(host: str | None = None) -> dict:
 RAW_FIELDS = ("id", "where", "kind", "role", "label", "confidence", "enabled", "link", "uptime_s", "handshake",
               "handshake_s", "peers", "peers_online", "rx", "tx", "default_route", "missing", "watch", "must_be_up",
               "target_set", "result", "state", "cause", "diagnosis", "notes", "route", "carries_internet",
-              "notify", "src_label")
+              "notify", "src_label", "users")
 # поля под другим именем: в имени сырого поля не должно быть target/server (тест-сторож Р5 ловит адреса по имени)
 RAW_RENAMED = {"target_rtt_ms": "rtt_ms", "server_answers": "echo_ok"}
 

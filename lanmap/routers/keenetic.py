@@ -274,7 +274,9 @@ def vpn_poll(host: str):
     def routes(mac: str | None = None) -> dict:
         """Куда роутер отправит адрес (для V3: «цель уходит в туннель?»): основная таблица (show/ip/route),
         таблицы политик (show/ip/policy) и политика этого ПК по его MAC (поле policy клиента в show/ip/hotspot).
-        {"main": [{dest, iface, metric}], "tables": {политика: [...]}, "policy": имя или None (основная таблица)}."""
+        {"main": [{dest, iface, metric}], "tables": {политика: [...]}, "names": {политика: описание},
+         "policy": имя или None (основная таблица),
+         "hosts": [{mac, policy, active, name}] — клиенты роутера и их политики (None — клиентов не прочитали)}."""
         def read():
             main = _routes(client.get(READS_ROUTES["route"]))
             try:
@@ -283,19 +285,28 @@ def vpn_poll(host: str):
                 if "HTTP 401" in str(exc):
                     raise
                 pol = {}
+            items = [(name, v) for name, v in (pol.items() if isinstance(pol, dict) else ()) if isinstance(v, dict)]
             tables = {name: _routes(((v.get("route4") or {}).get("route")) if isinstance(v.get("route4"), dict)
-                                    else None)
-                      for name, v in (pol.items() if isinstance(pol, dict) else ()) if isinstance(v, dict)}
+                                    else None) for name, v in items}
+            names = {name: str(v["description"]) for name, v in items if v.get("description")}
+            try:
+                raw_hosts = client.get(READS["hotspot"])
+            except KeeneticError as exc:
+                if "HTTP 401" in str(exc):
+                    raise
+                raw_hosts = None
+            hosts = None
+            if raw_hosts is not None:
+                raw_hosts = raw_hosts.get("host") if isinstance(raw_hosts, dict) else raw_hosts
+                hosts = [{"mac": norm_mac(h.get("mac")), "policy": h.get("policy") or None,
+                          "active": bool(h.get("active")),
+                          "name": clean_label(h.get("name")) if h.get("registered") else (h.get("hostname") or None)}
+                         for h in _list(raw_hosts) if isinstance(h, dict) and norm_mac(h.get("mac"))]
             policy = None
-            if mac:
-                hosts = client.get(READS["hotspot"])
-                hosts = hosts.get("host") if isinstance(hosts, dict) else hosts
+            if mac and hosts:
                 want = norm_mac(mac)
-                for h in _list(hosts):
-                    if isinstance(h, dict) and norm_mac(h.get("mac")) == want:
-                        policy = h.get("policy") or None
-                        break
-            return {"main": main, "tables": tables, "policy": policy}
+                policy = next((h["policy"] for h in hosts if h["mac"] == want), None)
+            return {"main": main, "tables": tables, "names": names, "policy": policy, "hosts": hosts}
         return again(read)
 
     poll.routes = routes

@@ -722,6 +722,9 @@ margin:0 -14px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .vt-peers>summary{cursor:pointer;display:flex;align-items:center;gap:6px;font-size:.8125rem;color:var(--accent)}
 .vt-peers ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;font-size:.8125rem}
 .vt-peers li{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.vt-users .who{display:inline-flex;align-items:center;gap:6px;min-width:0;border:0;background:none;padding:0;font:inherit;color:inherit;text-align:left}
+.vt-users button.who{cursor:pointer}.vt-users button.who:hover{color:var(--accent)}
+.vt-users li>span:last-child{display:inline-flex;gap:4px;flex-shrink:0}.vt-users li.muted{display:block;color:var(--muted)}
 .vt-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
 .vt.busy .vt-st svg.i,.sbtn.busy svg.i{animation:spin 1s linear infinite}
 .vt-more{margin-top:14px}

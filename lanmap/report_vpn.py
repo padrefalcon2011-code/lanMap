@@ -291,6 +291,69 @@ def _peers(t: dict, model: dict) -> str:
             f'</summary><ul>{"".join(rows)}</ul></details>')
 
 
+def rest_text(rest: dict | None) -> str:
+    """Клиенты роутера без своей политики (основная таблица): «все остальные 40 устройств» / «… к 3 адресам»."""
+    if not rest:
+        return ""
+    n = R.plural(rest["count"], ("устройство", "устройства", "устройств"))
+    if rest["mode"] == "full":
+        return f"Остальные {n} без своей политики — тоже сюда, весь интернет"
+    k = R.plural(rest["routes"], ("адресу", "адресам", "адресам"))
+    return f"Остальные {n} без своей политики — сюда только к {k} (маршруты роутера)"
+
+
+def _users_chip(t: dict) -> str:
+    """Шапка карточки: сколько устройств ходит через туннель роутера (по политикам и таблицам маршрутов)."""
+    u = t.get("users")
+    if not isinstance(u, dict) or t.get("state") == "off":
+        return ""
+    n = len(u.get("users") or [])
+    rest = u.get("rest") or {}
+    if rest.get("mode") == "full":
+        return _chip("все устройства", "user", tip=rest_text(rest))
+    if not n:
+        return _chip("никто не ходит", "user", tip=USERS_NONE) if not rest else ""
+    return _chip(R.plural(n, ("устройство", "устройства", "устройств")), "user",
+                 tip="Столько клиентов роутера выходит в интернет через этот туннель по его политикам")
+
+
+USERS_NONE = ("Ни одна политика роутера и ни один маршрут не ведут в этот туннель: он поднят, но через него "
+              "никто не ходит. Назначь политику устройствам в настройках роутера — или выключи туннель")
+
+
+def _users(t: dict, model: dict) -> str:
+    """Кто ходит через туннель роутера: устройства его политик поимённо (имя — из среза, иначе из роутера),
+    в сети ли; остальные клиенты роутера — одной строкой числом."""
+    u = t.get("users")
+    if not isinstance(u, dict) or t.get("state") == "off":
+        return ""
+    users = u.get("users") or []
+    rest = rest_text(u.get("rest"))
+    if not users and not rest:
+        return _msg(USERS_NONE, "info", "user")
+    devs = {d.get("mac"): d for d in model.get("devices") or [] if d.get("mac")}
+    present = {d["key"] for d in devs.values() if d.get("key")}
+    rows = []
+    for x in users:
+        dev = devs.get(x.get("mac"))
+        if dev:
+            who = R._who({"key": dev["key"], "title": dev.get("title") or x.get("name") or x.get("mac"),
+                          "type": (dev.get("identity") or {}).get("type")}, present)
+        else:
+            who = f'<span class="who">{R.icon("unknown", "s")}{R.e(x.get("name") or x.get("mac") or "?")}</span>'
+        chips = _chip("к части адресов", None, tip="По этой политике через туннель идут только некоторые адреса")             if x.get("mode") == "part" else ""
+        chips += _chip("в сети", None, "good") if x.get("active") else _chip("не в сети")
+        rows.append(f'<li>{who}<span>{chips}</span></li>')
+    if rest:
+        rows.append(f'<li class="muted">{R.e(rest)}</li>')
+    online = sum(1 for x in users if x.get("active"))
+    pols = [p["name"] for p in u.get("policies") or []]
+    via = f' · {R._word(len(pols), ("политика", "политики", "политики"))} «{"», «".join(pols)}»' if pols else ""
+    head = f"Через туннель: {len(users)}, в сети {online}{via}" if users else "Через туннель: без своих политик"
+    return (f'<details class="vt-peers vt-users"><summary>{R.icon("user", "s")}{R.e(head)}</summary>'
+            f'<ul>{"".join(rows)}</ul></details>')
+
+
 def _candidates(t: dict, model: dict) -> list[dict]:
     """Подсказки цели: адрес .1 в подсети туннеля роутера — часто это сам сервер внутри туннеля. Только подсказка."""
     tid = t.get("id") or ""
@@ -381,6 +444,7 @@ def card(t: dict, model: dict, compact: bool = False) -> str:
         chips.append(_chip("должен работать всегда", "lock"))
     if t.get("carries_internet") or t.get("default_route"):
         chips.append(_chip("весь интернет", "globe", tip="Через этот туннель идёт весь интернет компьютера"))
+    chips.append(_users_chip(t))
     tone = "crit" if state == "down" else "warn" if state == "degraded" else "info"
     msgs = []
     if compact:
@@ -407,7 +471,7 @@ def card(t: dict, model: dict, compact: bool = False) -> str:
             traffic = (f'<div class="vt-meta" title="Принято / отправлено с подъёма туннеля">Трафик: '
                        f'↓ {R.e(_size(t["rx"]))} ↑ {R.e(_size(t["tx"]))}</div>')
         body = (f'<div class="vt-facts">{_first_fact(t)}{_target_fact(t)}{_day_fact(t["hist"])}</div>'
-                f'{_strip(t["hist"])}{traffic}{_events(t["hist"])}{_peers(t, model)}')
+                f'{_strip(t["hist"])}{traffic}{_events(t["hist"])}{_peers(t, model)}{_users(t, model)}')
     return (f'<article class="vt {R.e(state)}{" compact" if compact else ""}" id="vpn-{R.e(t["id"])}">'
             f'<div class="vt-head"><div class="vt-st">{R.icon(ico, "", word)}</div><div class="vt-who">'
             f'<div class="vt-name">{R.e(t["name"])}</div><div class="vt-meta">{R.e(meta)}</div></div></div>'

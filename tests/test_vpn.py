@@ -543,6 +543,62 @@ class RouteTest(unittest.TestCase):
 
 # --- общий вид ---------------------------------------------------------------------------------------------------
 
+class TunnelUsersTest(unittest.TestCase):
+    """Кто ходит через туннель роутера: политики поимённо, остальные клиенты — числом."""
+    A, B, C = "00:00:5E:00:53:01", "00:00:5E:00:53:02", "00:00:5E:00:53:03"
+
+    def routes(self, **kw):
+        r = {"main": [{"dest": "0.0.0.0/0", "iface": "ISP", "metric": 1000}],
+             "tables": {"Policy1": [{"dest": "0.0.0.0/0", "iface": "Wireguard1", "metric": 1000},
+                                    {"dest": "0.0.0.0/0", "iface": "ISP", "metric": 2000}],
+                        "Policy2": [{"dest": "0.0.0.0/0", "iface": "ISP", "metric": 0},
+                                    {"dest": "203.0.113.0/24", "iface": "Wireguard1", "metric": 0}]},
+             "names": {"Policy1": "VPN"},
+             "hosts": [{"mac": self.A, "policy": "Policy1", "active": True, "name": "Ноутбук"},
+                       {"mac": self.B, "policy": "Policy2", "active": False, "name": None},
+                       {"mac": self.C, "policy": None, "active": True, "name": "ТВ"}]}
+        r.update(kw)
+        return r
+
+    def test_policies_full_and_part(self):
+        u = vpn.tunnel_users("Wireguard1", self.routes())
+        self.assertEqual([(x["mac"], x["mode"], x["policy"]) for x in u["users"]],
+                         [(self.A, "full", "VPN"), (self.B, "part", "Policy2")])
+        self.assertEqual([(p["name"], p["mode"], p["routes"]) for p in u["policies"]],
+                         [("VPN", "full", 0), ("Policy2", "part", 1)])
+        self.assertIsNone(u["rest"])  # основная таблица в туннель не ведёт
+
+    def test_nobody(self):
+        u = vpn.tunnel_users("Wireguard3", self.routes())
+        self.assertEqual((u["users"], u["policies"], u["rest"]), ([], [], None))
+
+    def test_main_table_counts_rest(self):
+        main = [{"dest": "0.0.0.0/0", "iface": "ISP", "metric": 0},
+                {"dest": "198.51.100.5/32", "iface": "Wireguard3", "metric": 0},
+                {"dest": "192.0.2.0/24", "iface": "Wireguard3", "metric": 0}]  # подсеть самого туннеля
+        u = vpn.tunnel_users("Wireguard3", self.routes(main=main), own="192.0.2.10")
+        self.assertEqual(u["rest"], {"mode": "part", "routes": 1, "count": 1, "online": 1})
+        self.assertEqual(u["users"], [])
+        main = [{"dest": "0.0.0.0/0", "iface": "Wireguard3", "metric": 0}]
+        self.assertEqual(vpn.tunnel_users("Wireguard3", self.routes(main=main))["rest"]["mode"], "full")
+
+    def test_unknown_policy_uses_main(self):
+        hosts = [{"mac": self.A, "policy": "Gone", "active": True, "name": None}]
+        main = [{"dest": "0.0.0.0/0", "iface": "Wireguard1", "metric": 0}]
+        u = vpn.tunnel_users("Wireguard1", self.routes(main=main, hosts=hosts))
+        self.assertEqual(u["rest"]["count"], 1)
+
+    def test_no_data(self):
+        self.assertIsNone(vpn.tunnel_users("Wireguard1", None))
+        self.assertIsNone(vpn.tunnel_users("Wireguard1", self.routes(hosts=None)))
+
+    def test_from_router_and_server_role(self):
+        t = {"id": "Wireguard1", "kind": "wireguard", "role": "client", "peers": []}
+        self.assertEqual(len(vpn.from_router(t, self.routes())["users"]["users"]), 2)
+        self.assertIsNone(vpn.from_router({**t, "role": "server"}, self.routes())["users"])
+        self.assertIsNone(vpn.from_router(t)["users"])
+
+
 class SplitEndpointTest(unittest.TestCase):
     def test_table(self):
         rows = [("192.0.2.5:51820", {"host": "192.0.2.5", "port": 51820}),

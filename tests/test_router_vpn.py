@@ -490,7 +490,23 @@ class PollTest(unittest.TestCase):
             poll = keenetic.vpn_poll(HOST)
             self.assertIsNone(poll.routes("00:00:5E:00:53:02")["policy"])
             self.assertIsNone(poll.routes()["policy"])
-        self.assertEqual(client.paths.count("show/ip/hotspot"), 1)  # без MAC клиентов не читаем
+        self.assertEqual(client.paths.count("show/ip/hotspot"), 2)  # клиенты нужны и без MAC: кто ходит в туннель
+
+    def test_routes_hosts_and_names(self):
+        client = self.routes_client()
+        with mock.patch.object(keenetic, "connect", return_value=client):
+            out = keenetic.vpn_poll(HOST).routes()
+        self.assertEqual(out["names"], {"Policy1": "VPN"})
+        self.assertEqual([(h["mac"], h["policy"]) for h in out["hosts"]],
+                         [("00:00:5E:00:53:01", "Policy1"), ("00:00:5E:00:53:02", None)])
+
+    def test_routes_hotspot_failure_is_not_fatal(self):
+        client = self.routes_client()
+        client.responses["show/ip/hotspot"] = keenetic.KeeneticError("show/ip/hotspot: HTTP 500")
+        with mock.patch.object(keenetic, "connect", return_value=client):
+            out = keenetic.vpn_poll(HOST).routes("00:00:5E:00:53:01")
+        self.assertIsNone(out["hosts"])
+        self.assertIsNone(out["policy"])
 
     def test_routes_policy_404_is_not_fatal(self):
         client = self.routes_client(policy=keenetic.KeeneticError("show/ip/policy: HTTP 404"))

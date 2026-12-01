@@ -454,12 +454,35 @@ def vpn_status_lines(report: dict) -> str:
                 out.append(f"      · {note}")
         if t.get("carries_internet"):
             out.append("      · через него идёт интернет этого ПК")
+        out += vpn_users_lines(t)
     for source, text in (report.get("pc_errors") or {}).items():
         out.append(f"  ! {PC_SOURCES.get(source, source)}: {text}")
     if hint:
         out.append("Совет: задай цель за VPN (адрес, который отвечает только через туннель) в data/vpn.json — "
                    "тогда «работает» значит, что данные правда ходят.")
     return "\n".join(out)
+
+
+def vpn_users_lines(t: dict) -> list[str]:
+    """Кто ходит через туннель роутера (vpn.tunnel_users): политики и имена (● — в сети), остальные — числом."""
+    from lanmap.report_vpn import rest_text
+    u = t.get("users")
+    if not isinstance(u, dict) or t.get("state") == "off":
+        return []
+    users = u.get("users") or []
+    rest = rest_text(u.get("rest"))
+    if not users and not rest:
+        return ["      · через него никто не ходит: ни политика, ни маршрут роутера не ведут в туннель"]
+    out = []
+    if users:
+        pols = [p["name"] for p in u.get("policies") or []]
+        head = f"      · ходят: {len(users)}, в сети {sum(1 for x in users if x.get('active'))}"
+        out.append(head + (f" (политика «{'», «'.join(pols)}»)" if pols else ""))
+        out.append("        " + ", ".join(("●" if x.get("active") else "○") + " " + (x.get("name") or x.get("mac") or "?")
+                                          + (" (часть адресов)" if x.get("mode") == "part" else "") for x in users))
+    if rest:
+        out.append(f"      · {rest[0].lower()}{rest[1:]}")
+    return out
 
 
 def cmd_vpn(args) -> int:

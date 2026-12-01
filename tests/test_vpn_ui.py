@@ -214,6 +214,57 @@ class SectionTest(unittest.TestCase):
         self.assertIn("Настройки VPN не прочитаны", report_vpn.section(bad))
 
 
+class UsersTest(unittest.TestCase):
+    """Кто ходит через туннель роутера — в карточке и в `vpn status`."""
+    MAC = "00:00:5E:00:53:01"
+    USERS = {"policies": [{"id": "Policy1", "name": "VPN", "mode": "full", "routes": 0}],
+             "users": [{"mac": MAC, "name": "из роутера", "active": True, "policy": "VPN", "mode": "full"},
+                       {"mac": "00:00:5E:00:53:02", "name": None, "active": False, "policy": "VPN", "mode": "full"}],
+             "rest": {"mode": "part", "routes": 3, "count": 40, "online": 12}}
+
+    def test_card_lists_devices(self):
+        m = vmodel([raw_tun(users=self.USERS)])
+        m["devices"] = [{"key": "k1", "mac": self.MAC, "title": "Ноутбук", "identity": {"type": "computer"}}]
+        html = report_vpn.section(m)
+        self.assertIn("2 устройства", html)
+        self.assertIn("Через туннель: 2, в сети 1 · политика «VPN»", html)
+        self.assertIn('data-goto="k1"', html)        # имя из среза — кнопка к плитке
+        self.assertNotIn("из роутера", html)
+        self.assertIn("00:00:5E:00:53:02", html)      # нет в срезе и нет имени — MAC
+        self.assertIn("Остальные 40 устройств без своей политики — сюда только к 3 адресам", html)
+
+    def test_nobody_and_unknown(self):
+        empty = {"policies": [], "users": [], "rest": None}
+        self.assertIn("никто не ходит", report_vpn.section(vmodel([raw_tun(users=empty)])))
+        self.assertNotIn("никто не ходит", report_vpn.section(vmodel([raw_tun(users=empty, state="off")])))
+        html = report_vpn.section(vmodel([raw_tun(users=None)]))
+        self.assertNotIn("Через туннель", html)
+        self.assertNotIn("никто не ходит", html)
+
+    def test_rest_full_chip(self):
+        users = {"policies": [], "users": [], "rest": {"mode": "full", "routes": 0, "count": 5, "online": 2}}
+        html = report_vpn.section(vmodel([raw_tun(users=users)]))
+        self.assertIn("все устройства", html)
+        self.assertIn("тоже сюда, весь интернет", html)
+
+    def test_advice_has_no_names(self):
+        m = vmodel([raw_tun(users=self.USERS)])
+        t = report_vpn.merged(m)[0]
+        text = json.dumps(report_vpn.advice(t, m), ensure_ascii=False)
+        self.assertNotIn("из роутера", text)
+        self.assertNotIn("00:00:5E", text)
+
+    def test_cli_lines(self):
+        from lanmap.cli import vpn_users_lines
+        lines = vpn_users_lines({"state": "up", "users": self.USERS})
+        self.assertIn("ходят: 2, в сети 1 (политика «VPN»)", lines[0])
+        self.assertIn("● из роутера", lines[1])
+        self.assertIn("остальные 40 устройств", lines[2])
+        self.assertIn("никто не ходит", vpn_users_lines({"state": "up", "users": {"users": [], "rest": None}})[0])
+        self.assertEqual(vpn_users_lines({"state": "off", "users": self.USERS}), [])
+        self.assertEqual(vpn_users_lines({"state": "up", "users": None}), [])
+
+
 class RenderTest(unittest.TestCase):
     def nav(self, m) -> list[str]:
         return re.findall(r'<a class="nav" href="#([a-z]+)"', report.render(m))
