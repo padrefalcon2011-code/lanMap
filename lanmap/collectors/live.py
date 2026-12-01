@@ -64,7 +64,7 @@ def icmp_rtt(ip: str, timeout_ms: int = 400) -> int | None:
     api.IcmpCloseHandle.argtypes = [ctypes.c_void_p]
     handle = api.IcmpCreateFile()
     if not handle or handle == ctypes.c_void_p(-1).value:
-        return False
+        return None  # не смогли отправить — это «нет ответа», а не ответ
     try:
         size = ctypes.sizeof(_EchoReply) + len(_PAYLOAD) + 8
         buf = ctypes.create_string_buffer(size)
