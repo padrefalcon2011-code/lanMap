@@ -192,10 +192,26 @@ def router_status(host: str | None = None) -> dict:
 
 def router_test(host: str) -> list[dict]:
     """Какие чтения роутера доступны: имя, путь, ок или ошибка, размер. Без личных данных."""
+    return router_check(host)["rows"]
+
+
+def router_check(host: str) -> dict:
+    """router test целиком: {"rows": доступные чтения, "vpn": туннели роутера в общем формате, "vpn_kinds"}."""
+    from lanmap import routers
     module, found = _router_module(host)
     if not module:
         raise OpError("Для этого роутера пока нет модуля")
     result = module.collect(host)
+    result["kind"] = found[0]
+    rows = _router_rows(module, result)
+    if "vpn_conf" in result["errors"]:
+        rows.append({"name": "vpn_conf", "path": "interface/<имя>/wireguard", "ok": False,
+                     "info": result["errors"]["vpn_conf"]})
+    norm = routers.normalize(result) or {}
+    return {"rows": rows, "vpn": norm.get("vpn") or [], "vpn_kinds": norm.get("vpn_kinds") or []}
+
+
+def _router_rows(module, result: dict) -> list[dict]:
     if "login" in result["errors"]:
         raise OpError(f"Вход: {result['errors']['login']}")
     rows = []

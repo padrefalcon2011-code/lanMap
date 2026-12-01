@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import http.cookiejar
+import ipaddress
 import json
 import re
 import urllib.error
@@ -18,6 +19,18 @@ from lanmap import credentials
 
 USER_AGENT = "LanMap (read-only)"
 FORWARD_KINDS = ("upnp", "static")  # какие пробросы модуль умеет читать (routers.normalize)
+VPN_KINDS = ("wireguard", "openvpn", "l2tp", "pptp", "sstp", "ikev2", "ipsec")  # какие VPN читаем (routers.normalize)
+# Тип интерфейса в show/interface → вид VPN. На живом роутере проверен только Wireguard (KeeneticOS 5.1);
+# остальные типы — по документации KeeneticOS, НЕ ПРОВЕРЕНО на живом роутере.
+VPN_TYPES = {"wireguard": "wireguard", "openvpn": "openvpn", "l2tp": "l2tp", "pptp": "pptp", "sstp": "sstp",
+             "ike": "ikev2", "ikev2": "ikev2", "ipsec": "ipsec"}
+NEVER = 2147483647  # last-handshake: рукопожатия не было ни разу
+# Чтение всей конфигурации (GET interface) отдаёт пароли Wi-Fi — его НЕТ. Для WireGuard читается только узкая
+# ветка interface/<имя>/wireguard (публичный ключ пира, адрес сервера, keepalive, allow-ips, параметры AmneziaWG),
+# и из неё сразу берутся поля по белому списку (_wg_conf).
+WG_CONF = "interface/{}/wireguard"
+_IFACE_ID = re.compile(r"[A-Za-z][A-Za-z0-9]{0,31}")
+_SECRET_KEY = re.compile(r"private|psk|secret|password|passwd|pre-?shared", re.I)
 
 # Что читаем с роутера: имя в срезе → путь RCI. Всё — чтение (show/… и чтение конфигурации).
 READS = {
@@ -139,10 +152,185 @@ def collect(host: str) -> dict:
         return out
     for name, path in READS.items():
         try:
-            out["data"][name] = client.get(path)
+            out["data"][name] = hide_keys(client.get(path))
         except Exception as exc:
             out["errors"][name] = str(exc)
+    if isinstance(out["data"].get("interfaces"), dict):
+        out["data"]["vpn_conf"] = {}
+        _read_wg_conf(client, out["data"]["interfaces"], out["data"]["vpn_conf"], out["errors"])
     return out
+
+
+def key_fp(key) -> str | None:
+    """Короткий отпечаток публичного ключа (Р5): сопоставить пира между опросами, не храня ключ."""
+    return hashlib.sha256(key.encode()).hexdigest()[:12] if isinstance(key, str) and key else None
+
+
+def hide_keys(value):
+    """Ответ роутера без ключей: public-key → public-key-fp (отпечаток), поля с private/psk/secret/password — прочь."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if k == "public-key":
+                out["public-key-fp"] = key_fp(v)
+            elif not _SECRET_KEY.search(str(k)):
+                out[k] = hide_keys(v)
+        return out
+    if isinstance(value, list):
+        return [hide_keys(v) for v in value]
+    return value
+
+
+def _vpn_kind(iface) -> str | None:
+    return VPN_TYPES.get(str(iface.get("type") or "").lower()) if isinstance(iface, dict) else None
+
+
+def _prefix(mask) -> int | None:
+    try:
+        return ipaddress.IPv4Network(f"0.0.0.0/{mask}").prefixlen
+    except ValueError:
+        return None
+
+
+def _wg_conf(conf) -> dict | None:
+    """Узкая ветка конфигурации WireGuard → только нужные поля. Ключ пира — отпечатком, остальное отбрасывается."""
+    if not isinstance(conf, dict):
+        return None
+    asc = conf.get("asc") if isinstance(conf.get("asc"), dict) else {}
+
+    def num(name, default=0):
+        try:
+            return int(asc.get(name, default))
+        except (TypeError, ValueError):
+            return default
+    # AmneziaWG: мусорные пакеты (jc), сдвиги (s1, s2) или свои заголовки (h1–h4 ≠ 1–4 стандартного WireGuard)
+    amnezia = bool(asc) and (num("jc") > 0 or num("s1") > 0 or num("s2") > 0
+                             or any(num(f"h{i}", i) not in (0, i) for i in range(1, 5)))
+    peers = []
+    for p in _list(conf.get("peer")):
+        if not isinstance(p, dict):
+            continue
+        keepalive = (p.get("keepalive-interval") or {}).get("interval") if isinstance(p.get("keepalive-interval"), dict) else None
+        allowed = []
+        for a in _list(p.get("allow-ips")):
+            if isinstance(a, dict) and a.get("address"):
+                length = _prefix(a.get("mask") or "255.255.255.255")
+                allowed.append(f"{a['address']}/{length}" if length is not None else a["address"])
+        endpoint = p.get("endpoint")
+        peers.append({
+            "fp": key_fp(p.get("key")),
+            "label": p.get("comment") or None,
+            "endpoint": (endpoint.get("address") if isinstance(endpoint, dict) else None) or None,
+            "keepalive_s": int(keepalive) if str(keepalive or "").isdigit() else None,
+            "allowed": allowed,
+        })
+    return {"amnezia": amnezia, "peers": peers}
+
+
+def _read_wg_conf(client, ifaces: dict, conf: dict, errors: dict, missing_only: bool = False) -> None:
+    """Конфигурация каждого WireGuard-интерфейса в conf[имя]. Сбой одного — строка в errors["vpn_conf"]."""
+    failed = []
+    for iid, iface in ifaces.items():
+        if _vpn_kind(iface) != "wireguard" or not _IFACE_ID.fullmatch(str(iid)) or (missing_only and iid in conf):
+            continue
+        try:
+            conf[iid] = _wg_conf(client.get(WG_CONF.format(iid)))
+        except KeeneticError as exc:
+            if "HTTP 401" in str(exc):
+                raise
+            failed.append(f"{iid}: {exc}")
+    if failed:
+        errors["vpn_conf"] = "; ".join(failed)
+
+
+def vpn_poll(host: str):
+    """Для присмотра: функция, которая читает show/interface и отдаёт туннели в общем формате (vpn).
+    Конфигурацию WireGuard читает один раз на интерфейс (и для новых); вход повторяется, только если роутер
+    забыл сессию (401)."""
+    client = connect(host)
+    conf: dict = {}
+
+    def once() -> list[dict]:
+        ifaces = hide_keys(client.get(READS["interfaces"]))
+        if not isinstance(ifaces, dict):
+            raise KeeneticError("show/interface: неожиданный ответ")
+        _read_wg_conf(client, ifaces, conf, {}, missing_only=True)
+        return _vpn({"interfaces": ifaces, "vpn_conf": conf}, {})[0]
+
+    def poll() -> list[dict]:
+        nonlocal client
+        try:
+            return once()
+        except KeeneticError as exc:
+            if "HTTP 401" not in str(exc):
+                raise
+            client = connect(host)
+            return once()
+
+    return poll
+
+
+def _vpn(data: dict, errors: dict) -> tuple[list[dict], list[str]]:
+    """Туннели из show/interface (+ конфигурация WireGuard) → (vpn, vpn_kinds). show/interface не прочитан — VPN
+    неизвестны: ([], []). Прочитан — все виды из VPN_KINDS известны целиком: туннелей нет — значит, их нет."""
+    ifaces = data.get("interfaces")
+    if not isinstance(ifaces, dict) or "interfaces" in errors:
+        return [], []
+    conf_all = data.get("vpn_conf") or {}
+    tunnels = []
+    for iid, f in ifaces.items():
+        kind = _vpn_kind(f)
+        if not kind:
+            continue
+        layer = (f.get("summary") or {}).get("layer") or {}
+        if layer.get("conf"):
+            enabled = layer["conf"] != "disabled"
+        else:
+            enabled = {"up": True, "down": False}.get(f.get("state"))
+        link = {"yes": True, "no": False}.get(f.get("connected"), {"up": True, "down": False}.get(f.get("link")))
+        conf = conf_all.get(iid) if kind == "wireguard" else None
+        conf_peers = {p["fp"]: p for p in (conf or {}).get("peers") or [] if p.get("fp")}
+        wg = f.get("wireguard") if isinstance(f.get("wireguard"), dict) else {}
+        peers = []
+        for p in _list(wg.get("peer")):
+            if not isinstance(p, dict):
+                continue
+            fp = p.get("public-key-fp") or key_fp(p.get("public-key"))
+            c = conf_peers.get(fp, {})
+            addr, port = p.get("remote-endpoint-address"), p.get("remote-port")
+            endpoint = f"{addr}:{port}" if addr and addr not in ("0.0.0.0", "::") and port else c.get("endpoint")
+            hs = p.get("last-handshake")
+            if isinstance(hs, int) and not isinstance(hs, bool) and 0 <= hs < NEVER:
+                last, handshake = hs, "seen"
+            elif isinstance(hs, int) and hs >= NEVER:
+                last, handshake = None, "never"
+            else:
+                last, handshake = None, None
+            peers.append({
+                "fp": fp, "label": p.get("description") or c.get("label"), "endpoint": endpoint,
+                "last_handshake_s": last, "handshake": handshake,
+                "rx": p.get("rxbytes"), "tx": p.get("txbytes"),
+                "online": p.get("online") if isinstance(p.get("online"), bool) else None,
+                "enabled": p.get("enabled") if isinstance(p.get("enabled"), bool) else None,
+                "keepalive_s": c.get("keepalive_s"), "allowed": c.get("allowed") if c else None,
+            })
+        if kind != "wireguard":
+            role = "client"  # OpenVPN/L2TP/PPTP/SSTP/IKE-интерфейсы Keenetic — подключения к серверу (по документации)
+        elif conf is None:
+            role = None
+        elif any(p.get("endpoint") for p in conf["peers"]):
+            role = "client"   # у пира задан адрес сервера — мы подключаемся
+        else:
+            role = "server" if conf["peers"] else None  # пиры без адреса — подключаются к нам
+        via = next((p.get("via") for p in _list(wg.get("peer")) if isinstance(p, dict) and p.get("via")), None)
+        address = f.get("address") if f.get("address") not in (None, "", "0.0.0.0") else None
+        uptime = f.get("uptime") if isinstance(f.get("uptime"), int) and not isinstance(f.get("uptime"), bool) else None
+        tunnels.append({
+            "id": iid, "kind": kind, "role": role, "label": f.get("description") or None,
+            "enabled": enabled, "link": link, "uptime_s": uptime, "address": address, "via": via,
+            "amnezia": conf.get("amnezia") if conf else None, "peers": peers,
+        })
+    return tunnels, list(VPN_KINDS)
 
 
 def presence(host: str):
@@ -249,7 +437,10 @@ def normalize(raw: dict) -> dict:
     errors = raw.get("errors") or {}
     forward_kinds = [kind for kind, name in (("upnp", "upnp_redirects"), ("static", "static_nat"))
                      if name in data and name not in errors]
+    vpn, vpn_kinds = _vpn(data, errors)
     return {
+        "vpn": vpn,
+        "vpn_kinds": vpn_kinds,
         "kind": "keenetic",
         "model": version.get("model") or version.get("device"),
         "firmware": version.get("title") or version.get("release"),

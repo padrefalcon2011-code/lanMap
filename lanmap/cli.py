@@ -285,13 +285,55 @@ def cmd_router(args) -> int:
             print("Вход проверен, пароль сохранён в диспетчере учётных данных Windows "
                   f"(запись {saved['target']}). Проверь доступ: python -m lanmap router test")
             return 0
-        rows = ops.router_test(host)  # test: какие чтения доступны, без вывода личных данных
+        check = ops.router_check(host)  # test: какие чтения доступны, без вывода личных данных
     except ops.OpError as exc:
         raise SystemExit(str(exc))
     print(f"Роутер {product} ({host}), вход выполнен. Что доступно для чтения:")
-    for r in rows:
+    for r in check["rows"]:
         print(f"  {'✓' if r['ok'] else '✗'} {r['name']:15} {r['path']:25} {r['info']}")
+    print(vpn_lines(check["vpn"], check["vpn_kinds"]))
     return 0
+
+
+def vpn_lines(tunnels: list[dict], kinds: list[str]) -> str:
+    """VPN роутера списком: вид, роль, включён ли, канал, рукопожатие. Без адресов и ключей."""
+    if not kinds:
+        return "VPN: модуль роутера VPN не читает — нечем проверить."
+    if not tunnels:
+        return f"VPN: туннелей нет (проверены виды: {', '.join(kinds)})."
+    role = {"client": "клиент", "server": "сервер", None: "роль ?"}
+    out = [f"VPN роутера: {len(tunnels)}"]
+    for t in tunnels:
+        if not t["enabled"]:
+            state = "○ выключен"
+        elif t["link"]:
+            state = "● поднят"
+        elif t["link"] is False:
+            state = "✗ включён, канал не поднят"
+        else:
+            state = "? канал неизвестен"
+        kind = t["kind"] + (" (AmneziaWG)" if t.get("amnezia") else "")
+        out.append(f"  {state:28} {t['id']:12} {kind:24} {role.get(t['role'], t['role'])}"
+                   + (f" · «{t['label']}»" if t["label"] else ""))
+        for p in t["peers"]:
+            if p["handshake"] == "never":
+                hs = "рукопожатия не было"
+            elif p["last_handshake_s"] is not None:
+                hs = f"рукопожатие {p['last_handshake_s']} с назад"
+            else:
+                hs = "рукопожатие ?"
+            traffic = f", принято {_size(p['rx'])}, отправлено {_size(p['tx'])}" if p["rx"] is not None else ""
+            out.append(f"      пир {p['fp'] or '?'}: {hs}{traffic}")
+    return "\n".join(out)
+
+
+def _size(n) -> str:
+    if not isinstance(n, (int, float)):
+        return "?"
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if n < 1024 or unit == "ГБ":
+            return f"{n:.0f} {unit}" if unit == "Б" else f"{n:.1f} {unit}"
+        n /= 1024
 
 
 def cmd_camera(args) -> int:

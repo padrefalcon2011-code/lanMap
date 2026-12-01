@@ -35,6 +35,7 @@ build.build   ─► devices.make_model ─► identify.resolve ─► security 
 | | `lanmap/collectors/live.py` | Живой опрос для «Найти устройство» |
 | | `lanmap/collectors/dnswire.py` | Разбор DNS-пакетов |
 | | `lanmap/routers/` | Модули роутеров: `__init__.py` — общий формат и `MODULES`, `keenetic.py`, `probe.py` — паспорт роутера для заявки |
+| | `lanmap/routers/` — VPN | Контракт `vpn` / `vpn_kinds` (докстринг `routers/__init__.py`, по образцу `forward_kinds`; `VPN_KINDS` модуля, обрезка в `routers.normalize`), живой опрос `routers.vpn_poll`. Keenetic: туннели из `show/interface` (тип интерфейса → вид, `VPN_TYPES`), у WireGuard — узкая ветка конфигурации `interface/<имя>/wireguard` (`data.vpn_conf`: адрес сервера, keepalive, allow-ips, AmneziaWG — по белому списку `_wg_conf`). Вся конфигурация `GET interface` **не читается**: она отдаёт пароли Wi-Fi. Ответы роутера проходят `keenetic.hide_keys`: `public-key` → `public-key-fp` (`sha256[:12]`), поля с private/psk/secret/password выбрасываются. Проверено на живом роутере только WireGuard (KeeneticOS 5.1); OpenVPN, L2TP, PPTP, SSTP, IKE, сервер WireGuard и VPN-серверы Keenetic — не проверено |
 | Разбор | `lanmap/snapshot.py` | Готовность, манифест и «та же сеть» для срезов |
 | | `lanmap/devices.py` | Сырые файлы → устройства по MAC |
 | | `lanmap/identify.py` | Опознание по правилам `lanmap/fingerprints/rules.json` и `data/fingerprints/*.json` |

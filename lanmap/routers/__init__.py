@@ -15,12 +15,24 @@
    "forward_kinds": ["upnp", "static"] — виды пробросов, прочитанные целиком (чтение не упало). Нет ключа или вида
                     в нём — этот вид пробросов НЕ известен («нечем проверить», а не «чисто»),
    "reservations": [{"mac", "ip"}] — резервации DHCP (закреплённые адреса) или None, если модуль их не читает,
+   "vpn": [{"id" (имя интерфейса в роутере, стабильное), "kind" (wireguard/openvpn/l2tp/pptp/sstp/ikev2/ipsec),
+            "role" (client/server/None — неизвестно), "label" (имя туннеля в роутере), "enabled" (включён в настройках),
+            "link" (канал поднят: True/False/None), "uptime_s", "address" (адрес в туннеле), "via" (через какой WAN),
+            "amnezia" (WireGuard с обфускацией AmneziaWG: True/False/None — не знаем),
+            "peers": [{"fp" (sha256[:12] публичного ключа), "label", "endpoint" ("хост:порт" сервера или клиента),
+                       "last_handshake_s" (секунд назад; None — рукопожатия не было или неизвестно),
+                       "handshake" ("never"/"seen"/None), "rx", "tx", "online", "enabled",
+                       "keepalive_s", "allowed" (["a.b.c.d/len", …] или None — не читали)}]}],
+   "vpn_kinds": [...] — виды VPN, прочитанные целиком (по образцу forward_kinds): вида нет — «нечем проверить»,
+                а не «VPN нет». Ключи (приватные, PSK, пароли) в общий формат не попадают никогда,
    "errors": {...}}
 
 Модуль объявляет:
   is_<вид>(host) → модель или None (без пароля), collect(host), normalize(raw),
   FORWARD_KINDS — какие виды пробросов он вообще умеет читать. normalize обрезает forward_kinds до них:
   модуль, который статические пробросы не читает, не может сказать «статических нет».
+  VPN_KINDS — какие виды VPN он умеет читать (то же правило для vpn_kinds; нет — VPN модулю неизвестны).
+  По желанию: presence(host) и vpn_poll(host) — функции живого опроса (один вход, повтор при 401).
 """
 from __future__ import annotations
 
@@ -81,4 +93,23 @@ def normalize(raw: dict | None) -> dict | None:
     out = module.normalize(raw)
     can = set(getattr(module, "FORWARD_KINDS", ()))
     out["forward_kinds"] = [k for k in out.get("forward_kinds") or [] if k in can]
+    vpn_can = set(getattr(module, "VPN_KINDS", ()))
+    out["vpn_kinds"] = [k for k in out.get("vpn_kinds") or [] if k in vpn_can]
+    out["vpn"] = [t for t in out.get("vpn") or [] if t.get("kind") in vpn_can]
     return out
+
+
+def vpn_poll(host: str):
+    """Для присмотра за VPN: (функция опроса туннелей роутера в общем формате, None) или (None, почему нельзя)."""
+    found = detect(host)
+    if not found:
+        return None, "для роутера нет модуля"
+    module = MODULES[found[0]]
+    if not hasattr(module, "vpn_poll"):
+        return None, "модуль роутера не читает VPN"
+    if not credentials.load(module.credential_target(host)):
+        return None, "вход в роутер не настроен"
+    try:
+        return module.vpn_poll(host), None
+    except Exception as exc:
+        return None, f"роутер: {exc}"
