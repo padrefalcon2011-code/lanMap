@@ -3,7 +3,7 @@ from datetime import datetime
 from html import escape
 import json
 
-from lanmap import notify
+from lanmap import notify, probe
 from lanmap.monitor import SOURCES, TITLES
 
 
@@ -65,6 +65,34 @@ def _journal_card(event: dict, expanded: bool) -> str:
             f'<summary><b>{title}</b> <time>{at}</time></summary><dl>{rows}</dl></details>')
 
 
+CHECK_ICONS = {"up": "✅", "degraded": "⚠️", "down": "❌", "idle": "💤", "off": "⏸", "unknown": "❔"}
+INTERNET_WORDS = {"up": "есть", "degraded": "с перебоями", "down": "нет", "unknown": "нечем проверить"}
+GATEWAY_WORDS = {"up": "на связи", "degraded": "с перебоями", "down": "нет связи", "unknown": "нечем проверить"}
+
+
+def _internet(check: dict | None, targets: list | None) -> str:
+    """Плашки «Интернет» и «Роутер» и список адресов, которые LanMap проверяет снаружи (правило Р1)."""
+    if not check:
+        return ""
+    if not check.get("enabled", True):
+        return '<p class="checks"><span class="pill">🌐 Интернет: проверка выключена</span></p>'
+    inet, gw = check.get("internet", "unknown"), check.get("gateway", "unknown")
+    rtt = check.get("rtt_ms")
+    inet_text = INTERNET_WORDS.get(inet, inet) + (f" · {rtt:.0f} мс" if inet == "up" and rtt is not None else "")
+    pills = (f'<span class="pill {escape(inet)}">{CHECK_ICONS.get(inet, "❔")} 🌐 Интернет: {escape(inet_text)}</span>'
+             f'<span class="pill {escape(gw)}">{CHECK_ICONS.get(gw, "❔")} 📶 Роутер: '
+             f'{escape(GATEWAY_WORDS.get(gw, gw))}</span>')
+    why = check.get("problem") or (check.get("cause") if inet != "up" else None)
+    if check.get("at") is None and not check.get("problem"):
+        why = "Ожидаю первый опрос"
+    line = f'<p class="checks">{pills}</p>' + (f'<p class="why">{escape(why)}</p>' if why else "")
+    outside = sorted({t["ip"] for t in targets or []})
+    if outside:
+        line += ('<p class="why">Снаружи проверяются (только ping, правило Р1): '
+                 f'{escape(", ".join(outside))}. Якоря интернета — в data/watch.json.</p>')
+    return line
+
+
 def render(state: dict, token: str, selected: int | str | None = None, journal_events: list | None = None) -> str:
     old = [item for item in state["events"]]
     merged = sorted(old + list(journal_events or []), key=lambda item: item["at"])
@@ -87,6 +115,7 @@ def render(state: dict, token: str, selected: int | str | None = None, journal_e
     if state["last_poll"] is not None:
         status += f' · последний успешный опрос {_when(state["last_poll"])}'
     button = "Продолжить" if state["paused"] else "Пауза"
+    checks = _internet((state.get("checks") or {}).get("internet"), probe.GUARD.targets())
     return f'''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Присмотр за сетью · LanMap</title><style>
@@ -95,8 +124,11 @@ h1{{line-height:1.15}} .bar{{display:flex;flex-wrap:wrap;gap:.75rem;align-items:
 button,input{{font:inherit}} input{{width:5ch}} details,.gap{{border-block-start:1px solid GrayText;margin:0;padding:.75rem 0}}
 summary{{cursor:pointer}} time{{color:GrayText;white-space:nowrap}} dl{{margin:.75rem 0 .25rem 1.1rem}}
 dt{{font-weight:600}} dd{{margin:0 0 .4rem;overflow-wrap:anywhere}}
+.checks{{display:flex;flex-wrap:wrap;gap:.5rem}} .pill{{border:1px solid GrayText;border-radius:1rem;padding:.2rem .8rem;font-weight:600}}
+.pill.up{{border-color:#2e7d32}} .pill.down{{border-color:#c62828}} .pill.degraded{{border-color:#ef6c00}}
+.why{{color:GrayText;margin:.25rem 0}}
 </style></head><body><nav><a href="/">Отчёт LanMap</a></nav><h1>Присмотр за сетью</h1>
-<p>{escape(status)}</p><div class="bar"><button type="button" id="toggle">{button}</button>
+<p>{escape(status)}</p>{checks}<div class="bar"><button type="button" id="toggle">{button}</button>
 <form id="settings"><label for="days">Сообщать о возвращении через</label>
 <input id="days" type="number" min="1" max="365" value="{state['return_days']}" required> дней
 <button>Сохранить</button></form></div><p id="message" role="status"></p>

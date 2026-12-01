@@ -2,7 +2,7 @@
 
 Monitor — планировщик: у задания (Job) имя, интервал и run(monitor). Задания идут по очереди в одном потоке;
 сбой одного записывается в его problem и не останавливает другие. Новое задание добавляется одной регистрацией:
-monitor.register(Job("internet", 30, run)). Пропуск больше 2× интервала (сон, выключение) или смена сети дают
+monitor.register(Job("internet", 30, run)) (так подключается lanmap/internet.py — internet.attach). Пропуск больше 2× интервала (сон, выключение) или смена сети дают
 прогрев (monitor.warming): автоматы health в это время не объявляют «упало». События заданий — в журнал
 (monitor.journal, lanmap/journal.py), уведомления — через monitor.notify.
 Опрос присутствия — задание «presence»; его история и события пока живут в data/monitor.json, как раньше.
@@ -303,14 +303,35 @@ class Monitor:
             raise UserError("Некорректные настройки в журнале присмотра")
         return state
 
+    def paused(self) -> bool:
+        """Присмотр на паузе (кнопка на /monitor). Испорченный журнал — не пауза: задание само скажет о сбое."""
+        with self.lock:
+            try:
+                return self._load()["paused"]
+            except (OSError, UserError):
+                return False
+
+    def _checks(self) -> dict:
+        """Ответы заданий «прямо сейчас» (интернет и т. п.) — у кого есть status()."""
+        out = {}
+        for name, job in self.jobs.items():
+            status = getattr(job.run, "status", None)
+            if callable(status):
+                try:
+                    out[name] = {**status(), "problem": job.problem}
+                except Exception:
+                    continue
+        return out
+
     def status(self) -> dict:
+        checks = self._checks()
         with self.lock:
             try:
                 state = self._load()
             except (OSError, UserError) as exc:
                 state = _initial()
-                return {**state, "problem": str(exc), "source": None}
-            return {**state, "problem": self.problem, "source": self.source}
+                return {**state, "problem": str(exc), "source": None, "checks": checks}
+            return {**state, "problem": self.problem, "source": self.source, "checks": checks}
 
     def settings(self, fields: dict) -> None:
         days = fields.get("return_days")

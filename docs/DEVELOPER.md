@@ -22,6 +22,7 @@ build.build   ─► devices.make_model ─► identify.resolve ─► security 
 | | `lanmap/server.py` | Локальный веб-интерфейс (`serve`): токен, проверка `Host`, API для кнопок отчёта |
 | | `lanmap/tray.py` | Значок Windows, меню и уведомления. Сервер запускает по `POST /api/tray` после нажатия «Свернуть в трей» |
 | | `lanmap/monitor.py`, `lanmap/monitor_page.py` | Планировщик присмотра (`Monitor.register(Job(имя, интервал, run))`, прогрев после сна и смены сети, `Monitor.feed` — наблюдение → автомат → журнал → уведомление), задание `presence` (опрос устройств, история по подсети и MAC шлюза), журнал `/monitor`, настройки `/api/monitor` |
+| | `lanmap/internet.py` | Задание `internet` (0.3), раз в 30 с: объекты `gateway` (ping шлюза, молчит — ARP; ответил якорь — роутер доказан) и `internet` (якоря из `data/watch.json` только через `probe.icmp(ip, "anchor")`, до первого ответа). Роутер отвечает, якоря нет — `fail`; роутер молчит — интернет `unknown`. Быстрые перепроверки по `Step.retry_in` (`retry=True` у сторожа). `internet.attach(monitor)` — в `tray.py`; `current(monitor)` — ответ «есть ли интернет сейчас» для V3; `Monitor.status()["checks"]` — плашки на `/monitor`; `python -m lanmap internet` — один опрос |
 | | `lanmap/health.py` | Автомат состояний без «дребезга» (Р2): up / degraded / down / idle / off / unknown, чувствительность, быстрые перепроверки, прогрев, «нестабилен» |
 | | `lanmap/journal.py` | Журнал событий и почасовые итоги (Р3), доступность, хранение 13 месяцев |
 | | `lanmap/notify.py` | Диспетчер уведомлений (Р4): одно на объект за 10 минут, сводка, категории |
@@ -104,6 +105,7 @@ build.build   ─► devices.make_model ─► identify.resolve ─► security 
 | `findings.json` | статусы находок и итоги перепроверок | `security.set_status`, `security.record_recheck` |
 | `checklist.json` | отметки E6, E8 | `checklist.set_mark` |
 | `monitor.json` | порог возвращения, пауза, последние наблюдения по сетям и до 250 событий журнала (задание `presence`) | `monitor.Monitor` |
+| `watch.json` | настройки присмотра: `{"internet": {"enabled", "anchors": [IPv4 интернета, 1–5]}}`; нет файла — якоря по умолчанию `internet.DEFAULT_ANCHORS` | владелец (читает `internet.load_settings` через `read_state`) |
 | `journal/<ГГГГ-ММ>.jsonl` | события всех заданий присмотра `{id, at, job, subject, kind, state, prev, cause, text, fields}`, только дописываются | `journal.Journal.write` |
 | `stats/<задание>-<ГГГГ-ММ>.jsonl` | почасовые итоги `{hour, subject, ok, fail, unknown, rtt_med}` | `journal.Journal.sample` |
 | `fingerprints/*.json` | свои правила опознания (`ai.json` — из «Разобрать с ИИ») | владелец, `ops.ai_apply` |

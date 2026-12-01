@@ -11,7 +11,7 @@ import webbrowser
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from lanmap import monitor, notify, server
+from lanmap import internet, monitor, notify, server
 from lanmap.util import UserError
 
 WM_TRAY = 0x8001
@@ -106,6 +106,7 @@ class Tray:
         self.events = queue.SimpleQueue()
         self.dispatcher = notify.Dispatcher(self.events.put)
         self.watcher = monitor.Monitor(self.dispatcher.submit)
+        internet.attach(self.watcher)
         self.stopped = threading.Event()
         self.ready = threading.Event()
         self.error = None

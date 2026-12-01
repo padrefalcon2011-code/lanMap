@@ -394,6 +394,26 @@ def cmd_link(args) -> int:
     return 0
 
 
+def cmd_internet(args) -> int:
+    """Есть ли интернет прямо сейчас: шлюз и якоря из data/watch.json (один опрос, как у присмотра)."""
+    from lanmap import internet
+    settings = internet.load_settings()
+    obs = internet.check_once(settings["anchors"])
+    words = {"ok": "✓", "fail": "✗", "unknown": "?"}
+    gw = "отвечает" if obs.gateway == "ok" else ("молчит" if obs.gateway == "fail" else "нет сети")
+    if obs.gateway == "ok" and obs.gateway_rtt is not None:
+        gw += f", {obs.gateway_rtt:.0f} мс"
+    print(f"{words[obs.gateway]} Роутер: {gw}")
+    for a in obs.anchors:
+        state = a["skipped"] or (f"{a['rtt_ms']} мс" if a["rtt_ms"] is not None else "нет ответа")
+        print(f"    якорь {a['ip']}: {state}")
+    inet = {"ok": "есть", "fail": "нет", "unknown": "нечем проверить"}[obs.internet]
+    print(f"{words[obs.internet]} Интернет: {inet}" + (f" — {obs.cause}" if obs.cause else ""))
+    if not settings["enabled"]:
+        print("Присмотр за интернетом выключен в data/watch.json (internet.enabled)")
+    return 0 if obs.internet == "ok" else 1
+
+
 def cmd_ai(args) -> int:
     from lanmap import ops
     try:
@@ -504,6 +524,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("ip")
     p.add_argument("--seconds", type=int, default=60)
     p.set_defaults(func=cmd_link)
+
+    p = sub.add_parser("internet", help="есть ли интернет прямо сейчас: ping роутера и якорей из data/watch.json")
+    p.set_defaults(func=cmd_internet)
 
     p = sub.add_parser("ai", help="«Разобрать с ИИ»: промт для твоего ИИ и приём его ответа (в реестр и правила)")
     p.add_argument("action", choices=["prompt", "check", "apply"])
