@@ -1,0 +1,32 @@
+{
+  "_comment": "Справочник VPN на этом ПК (lanmap/collectors/vpn_local.py). Ключа rules здесь нет: identify.load_rules читает его из каждого файла этой папки. Тип интерфейса (IfType) туннель не определяет, решают описания. Порядок в adapters важен: первое совпадение. Не проверено на живом ПК: AmneziaWG (описание адаптера, служба и awg.exe — по документации amneziawg-windows).",
+  "adapters": [
+    {"kind": "openvpn", "re": "OpenVPN|TAP-Windows|TAP-Win32|\\bovpn-dco\\b"},
+    {"kind": "amneziawg", "re": "Amnezia"},
+    {"kind": "wireguard", "re": "WireGuard"},
+    {"kind": "tailscale", "re": "Tailscale"},
+    {"kind": "zerotier", "re": "ZeroTier"},
+    {"kind": "cisco-anyconnect", "re": "AnyConnect|Cisco Secure Client|Cisco.*VPN"},
+    {"kind": "fortinet", "re": "Fortinet|FortiClient|Fortinet SSL VPN"},
+    {"kind": "globalprotect", "re": "PANGP|GlobalProtect|Palo Alto"},
+    {"kind": "checkpoint", "re": "Check Point"},
+    {"kind": "wintun", "re": "Wintun"}
+  ],
+  "exclude": [
+    "Hyper-V|vEthernet|Virtual Switch|vSwitch",
+    "VMware|VirtualBox|Host-Only|\\bVMnet",
+    "\\bWSL\\b|Windows Subsystem for Linux",
+    "Npcap|WinPcap|Loopback",
+    "Bluetooth",
+    "Teredo|6to4|ISATAP|IP-HTTPS",
+    "WAN Miniport",
+    "Wi-Fi Direct|Virtual Wi-?Fi|Hosted Network",
+    "Kernel Debug|Microsoft Network Adapter Multiplexor|QoS Packet Scheduler|Filter Driver"
+  ],
+  "maybe": "\\b(TAP|TUN|VPN|Tunnel)\\b",
+  "maybe_if_types": [53, 131, 23],
+  "services": [
+    {"prefix": "WireGuardTunnel$", "kind": "wireguard"},
+    {"prefix": "AmneziaWGTunnel$", "kind": "amneziawg"}
+  ]
+}

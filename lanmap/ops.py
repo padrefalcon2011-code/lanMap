@@ -195,6 +195,31 @@ def router_test(host: str) -> list[dict]:
     return router_check(host)["rows"]
 
 
+def vpn_list(host: str | None = None) -> dict:
+    """Туннели этого ПК и роутера одним списком (V2): {"pc": vpn_local.collect, "router": {tunnels, kinds, error}}.
+    Роутер читается одним лёгким опросом (vpn_poll), только если вход в него сохранён."""
+    from lanmap import internet, routers
+    from lanmap.collectors import vpn_local
+    try:
+        anchor = internet.load_settings()["anchors"][0]
+    except UserError:
+        anchor = internet.DEFAULT_ANCHORS[0]
+    pc = vpn_local.collect(anchor)
+    router = {"tunnels": [], "kinds": [], "error": None}
+    try:
+        host = host or gateway()
+        poll, why = routers.vpn_poll(host)
+        if poll is None:
+            router["error"] = why
+        else:
+            router["tunnels"] = poll()
+            found = routers.detect(host)
+            router["kinds"] = list(getattr(routers.MODULES[found[0]], "VPN_KINDS", ())) if found else []
+    except Exception as exc:  # роутер недоступен — туннели ПК всё равно показываем
+        router["error"] = str(exc) if isinstance(exc, UserError) else f"роутер не ответил ({type(exc).__name__})"
+    return {"pc": pc, "router": router}
+
+
 def router_check(host: str) -> dict:
     """router test целиком: {"rows": доступные чтения, "vpn": туннели роутера в общем формате, "vpn_kinds"}."""
     from lanmap import routers

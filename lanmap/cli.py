@@ -327,6 +327,56 @@ def vpn_lines(tunnels: list[dict], kinds: list[str]) -> str:
     return "\n".join(out)
 
 
+PC_SOURCES = {"adapters": "адаптеры", "services": "службы WireGuard", "ras": "VPN Windows", "wg": "рукопожатия"}
+
+
+def pc_vpn_lines(pc: dict) -> str:
+    """VPN этого ПК списком: состояние, вид, откуда видно, рукопожатия. Без адресов и ключей."""
+    checked = ", ".join(PC_SOURCES.get(c, c) for c in pc.get("checked") or []) or "ничего"
+    out = [f"VPN этого ПК: {len(pc['tunnels'])} (проверено: {checked})"]
+    for t in pc["tunnels"]:
+        if t["enabled"] is False:
+            state = "○ выключен"
+        elif t["link"]:
+            state = "● поднят"
+        elif t["link"] is False:
+            state = "✗ включён, канал не поднят" if t["enabled"] else "○ не подключён"
+        else:
+            state = "? канал неизвестен"
+        kind = t["kind"] if t["confidence"] == "known" else "возможно, VPN"
+        extra = " · весь трафик" if t.get("default_route") else ""
+        out.append(f"  {state:28} {kind:14}" + (f" «{t['label']}»" if t.get("label") else "") + extra)
+        for p in t.get("peers") or []:
+            if p.get("handshake") == "never":
+                hs = "рукопожатия не было"
+            elif p.get("last_handshake_s") is not None:
+                hs = f"рукопожатие {p['last_handshake_s']} с назад"
+            else:
+                hs = "рукопожатие ?"
+            traffic = f", принято {_size(p['rx'])}, отправлено {_size(p['tx'])}" if p.get("rx") is not None else ""
+            out.append(f"      пир {p.get('fp') or '?'}: {hs}{traffic}")
+        if t.get("rx") is not None and not t.get("peers") and t.get("link"):
+            out.append(f"      принято {_size(t['rx'])}, отправлено {_size(t['tx'])}")
+        for note in t.get("notes") or []:
+            out.append(f"      {note}")
+    for source, text in (pc.get("errors") or {}).items():
+        out.append(f"  ! {PC_SOURCES.get(source, source)}: {text}")
+    return "\n".join(out)
+
+
+def cmd_vpn(args) -> int:
+    """VPN этого ПК и роутера одним списком (только чтение)."""
+    from lanmap import ops
+    result = ops.vpn_list(args.host)
+    print(pc_vpn_lines(result["pc"]))
+    router = result["router"]
+    if router["error"]:
+        print(f"VPN роутера: нечем проверить — {router['error']}. Вход: python -m lanmap router login")
+    else:
+        print(vpn_lines(router["tunnels"], router["kinds"]))
+    return 0
+
+
 def _size(n) -> str:
     if not isinstance(n, (int, float)):
         return "?"
@@ -524,6 +574,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("ip")
     p.add_argument("--seconds", type=int, default=60)
     p.set_defaults(func=cmd_link)
+
+    p = sub.add_parser("vpn", help="VPN этого ПК и роутера: какие туннели есть и подняты ли (только чтение)")
+    p.add_argument("action", choices=["list"])
+    p.add_argument("--host", help="адрес роутера (по умолчанию — шлюз)")
+    p.set_defaults(func=cmd_vpn)
 
     p = sub.add_parser("internet", help="есть ли интернет прямо сейчас: ping роутера и якорей из data/watch.json")
     p.set_defaults(func=cmd_internet)
