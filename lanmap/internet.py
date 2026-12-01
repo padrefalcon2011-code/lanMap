@@ -26,6 +26,8 @@ JOB = "internet"
 INTERVAL = 30
 GATEWAY_TIMEOUT_MS = 1000
 ANCHOR_TIMEOUT_MS = 1500
+NETWORK_TTL = 300        # как часто заново узнавать сеть ПК (PowerShell), с
+FRESH_GAP = 60           # …а при молчании роутера или без сети — не чаще раза в минуту
 MAX_ANCHORS = 5
 # Публичные DNS-резолверы разных операторов: Cloudflare, Google, Яндекс. Меняются в data/watch.json.
 DEFAULT_ANCHORS = ("1.1.1.1", "8.8.8.8", "77.88.8.8")
@@ -166,10 +168,29 @@ def _ping_anchor(ctx):
     return ping
 
 
-def check_once(anchors: list[str] | None = None, retry: bool = False) -> Observation:
+class NetworkCache:
+    """Сеть этого ПК для опросов: pick_network запускает PowerShell, поэтому не чаще раза в NETWORK_TTL,
+    а при молчании роутера или без сети (сменилась сеть, отвалился адаптер) — раз в FRESH_GAP."""
+
+    def __init__(self, find=None, clock=time.monotonic):
+        self.find = find or _local_network
+        self.clock = clock
+        self.ctx = None
+        self.at: float | None = None
+
+    def get(self, fresh: bool = False):
+        now = self.clock()
+        age = None if self.at is None else now - self.at
+        if age is None or age >= NETWORK_TTL or (fresh and age >= FRESH_GAP):
+            self.ctx, self.at = self.find(), now
+        return self.ctx
+
+
+def check_once(anchors: list[str] | None = None, retry: bool = False, network: NetworkCache | None = None,
+               fresh: bool = False) -> Observation:
     """Один опрос по-настоящему: сеть этого ПК, шлюз, якоря из настроек (или переданные)."""
     anchors = anchors if anchors is not None else load_settings()["anchors"]
-    ctx = _local_network()
+    ctx = network.get(fresh) if network is not None else _local_network()
     if ctx is not None:
         probe.GUARD.set_local_networks([ctx.network])
     return observe(ctx.gateway if ctx else None, anchors, ping_gateway=_ping_gateway(ctx) if ctx else None,
@@ -181,16 +202,21 @@ class InternetCheck:
 
     def __init__(self, settings=load_settings, check=None, wall=time.time):
         self.settings = settings
-        self.check = check or (lambda anchors, retry: check_once(anchors, retry))
+        self.cache = NetworkCache()
+        self.check = check or self._check
         self.wall = wall
         self.health = {name: health.Health() for name in SUBJECTS}
         self.job = None
         self.retry = False
-        self.network = None
         self.last: Observation | None = None
         self.at: float | None = None
         self.enabled = True
         self.anchors: list[str] = []
+
+    def _check(self, anchors, retry) -> Observation:
+        # Роутер в прошлый раз не ответил — сеть могла смениться: спросить заново, а не ждать NETWORK_TTL
+        fresh = self.cache.ctx is None or (self.last is not None and self.last.gateway != "ok")
+        return check_once(anchors, retry, self.cache, fresh)
 
     def __call__(self, monitor) -> None:
         if monitor.paused():

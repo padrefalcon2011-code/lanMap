@@ -127,6 +127,24 @@ class SettingsTests(unittest.TestCase):
         self.assertTrue(list(self.path.parent.glob("watch.json.broken-*")))
 
 
+class NetworkCacheTests(unittest.TestCase):
+    def test_refresh_rules(self):
+        now = [0.0]
+        found = []
+        cache = internet.NetworkCache(find=lambda: found.append(now[0]) or "ctx", clock=lambda: now[0])
+        cache.get()
+        now[0] = 30
+        cache.get()
+        cache.get(fresh=True)                        # роутер молчит, но минута не прошла — PowerShell не зовём
+        now[0] = internet.FRESH_GAP
+        cache.get(fresh=True)
+        now[0] += 200
+        cache.get()
+        now[0] += internet.NETWORK_TTL
+        cache.get()
+        self.assertEqual(found, [0.0, internet.FRESH_GAP, internet.FRESH_GAP + 200 + internet.NETWORK_TTL])
+
+
 class Clocks:
     def __init__(self):
         self.mono, self.wall = 1000.0, 1_700_000_000.0
