@@ -165,6 +165,7 @@ def build(raw: list[dict], leases: dict | None = None, link_local: bool = False)
                      "lease_until": _iso(lease.get("expires")) if dhcp_on else None},
             "speed": speed_mbit, "mtu": mtu if isinstance(mtu, int) and 0 < mtu < UNKNOWN_MTU else None,
             "dns_suffix": a.get("dns_suffix"), "if_index": a.get("if_index"), "guid": a.get("guid"),
+            "if_type": a.get("if_type"),
         })
     rows.sort(key=lambda r: (not r["up"], r["if_index"] or 0))
     return rows

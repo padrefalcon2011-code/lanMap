@@ -18,7 +18,8 @@ PRESENCE_TITLES = {"new": "Новое устройство", "return": "Снов
 KIND_TITLES = {"down": "Не работает", "up": "Снова работает", "unstable": "Работает нестабильно",
                "degraded": "Работает с перебоями"}
 GENERIC = "Событие в сети"
-JOB_NAMES = {"presence": "Устройства", "internet": "Интернет", "monitor": "Присмотр", "findings": "Находки"}
+JOB_NAMES = {"presence": "Устройства", "internet": "Интернет", "monitor": "Присмотр", "findings": "Находки",
+             "tools": "Действия на этом ПК"}
 
 
 def is_presence(event: dict) -> bool:

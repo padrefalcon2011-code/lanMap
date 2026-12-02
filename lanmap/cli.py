@@ -752,7 +752,8 @@ def cmd_internet(args) -> int:
     return 0 if obs.internet == "ok" else 1
 
 
-TOOL_OPTS = ("count", "seconds", "size", "df", "port", "type", "probes", "hops", "continuous", "names", "internet")
+TOOL_OPTS = ("count", "seconds", "size", "df", "port", "type", "probes", "hops", "continuous", "names", "internet",
+             "confirm")
 
 
 def cmd_tool(args) -> int:
@@ -766,26 +767,43 @@ def cmd_tool(args) -> int:
         if not args.json and p.get("line"):
             print("  " + p["line"], flush=True)
 
-    ctx = nettools.Context(on_progress=tick, stop=stop)
     box: dict = {}
 
     def work():
+        ctx = nettools.Context(on_progress=tick, stop=stop)
         try:
             box["result"] = nettools.run(args.name, args.target, opts, ctx)
+        except nettools.NeedConfirm as exc:
+            box["confirm"] = str(exc)
         except UserError as exc:
             box["error"] = str(exc)
         except Exception as exc:  # noqa: BLE001 — показать текстом, а не трассировкой из потока
             box["error"] = f"Ошибка LanMap: {exc or exc.__class__.__name__}"
 
-    worker = threading.Thread(target=work, name="lanmap-tool", daemon=True)
-    worker.start()
-    while worker.is_alive():
+    for _ in range(2):  # второй заход — только после подтверждения действия на этом ПК (Р6)
+        box.clear()
+        worker = threading.Thread(target=work, name="lanmap-tool", daemon=True)
+        worker.start()
+        while worker.is_alive():
+            try:
+                worker.join(0.2)
+            except KeyboardInterrupt:
+                stop.set()
+                if not args.json:
+                    print("  Стоп — собираю то, что успели…", flush=True)
+        if "confirm" not in box:
+            break
+        if args.json or not sys.stdin.isatty():
+            raise SystemExit(box["confirm"] + ". Чтобы выполнить, добавь --yes")
+        print(box["confirm"] + ".")
         try:
-            worker.join(0.2)
-        except KeyboardInterrupt:
-            stop.set()
-            if not args.json:
-                print("  Стоп — собираю то, что успели…", flush=True)
+            answer = input("Выполнить? [y/N] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        if answer not in ("y", "yes", "д", "да"):
+            print("Отменено — ничего не менял")
+            return 1
+        opts["confirm"] = True
     if "error" in box:
         raise SystemExit(box["error"])
     res = box["result"]
@@ -939,7 +957,8 @@ def main(argv: list[str] | None = None) -> int:
                        formatter_class=argparse.RawDescriptionHelpFormatter,
                        description="\n".join(f"  {k:9} {v[2]}" for k, v in TOOLS.items()))
     p.add_argument("name", choices=list(TOOLS))
-    p.add_argument("target", nargs="?", help="имя узла или IP (для ping, trace, port, mtu, dns; у time — по желанию)")
+    p.add_argument("target", nargs="?", help="имя узла или IP (для ping, trace, port, mtu, dns; у time — по желанию); "
+                                             "у renew — имя адаптера (без него — основной)")
     p.add_argument("--json", action="store_true", help="результат целиком в JSON")
     p.add_argument("--count", type=int, help="ping: сколько пакетов (по умолчанию 10)")
     p.add_argument("--seconds", type=int, help="ping / trace --continuous: сколько секунд (до 600)")
@@ -952,6 +971,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--continuous", action="store_true", help="trace: непрерывно, потери на каждом шаге (как MTR)")
     p.add_argument("--names", action="store_true", help="trace: имена шагов (обратный DNS)")
     p.add_argument("--internet", action="store_true", help="conns: только соединения в интернет")
+    p.add_argument("--yes", dest="confirm", action="store_true",
+                   help="renew: выполнить без вопроса (связь на адаптере пропадёт на несколько секунд)")
     p.set_defaults(func=cmd_tool)
 
     p = sub.add_parser("ai", help="«Разобрать с ИИ»: промт для твоего ИИ и приём его ответа (в реестр и правила)")

@@ -11,6 +11,10 @@
   (или адрес из настроек: DNS этого ПК и роутера, публичный DNS и сервер времени из data/tools.json),
   не чаще раза в секунду на адрес (сторож сам), не дольше MAX_SECONDS, остановка по флагу.
 - Р6: ввод — строго имя хоста или IP, порт 1–65535; результаты на диск не пишутся.
+- Р6, действия на этом ПК (ACTIONS: flushdns, renew): только по команде владельца, с пояснением, что изменится;
+  где нужно подтверждение — без opts["confirm"] модуль бросает NeedConfirm с этим пояснением, ничего не сделав.
+  Каждое сделанное (и несостоявшееся после запуска) действие — строка в журнале (ctx.log, задание "tools").
+  Программы — только ipconfig.exe из System32 со списком аргументов из белого списка (nettools/winexec.py).
 Сам пакет пакетов напрямую не шлёт — никаких своих сокетов и ICMP в обход probe (тест-сторож NET_MODULES).
 """
 from __future__ import annotations
@@ -39,7 +43,34 @@ TOOLS: dict[str, tuple[str, str | None, str]] = {
     "conns": ("sockets", None, "кто ходит в сеть: соединения программ этого ПК"),
     "listen": ("sockets", None, "какие порты этот ПК слушает и какой программой"),
     "time": ("clock", "optional", "насколько часы ПК расходятся с точным временем"),
+    "flushdns": ("flushdns", None, "сбросить кэш DNS этого ПК (как ipconfig /flushdns)"),
+    "renew": ("renew", "adapter", "заново получить адрес у роутера (DHCP); связь пропадёт на несколько секунд"),
+    "fixnet": ("fixnet", None, "как починить сеть Windows: шаги и команды для копирования (сам LanMap их не делает)"),
 }
+
+# Действия, которые меняют что-то на этом ПК (Р6): имя → нужно ли подтверждение владельца
+ACTIONS: dict[str, bool] = {"flushdns": False, "renew": True}
+JOURNAL_JOB = "tools"
+
+
+class NeedConfirm(UserError):
+    """Действие ждёт подтверждения: текст — что изменится. Повторить с opts["confirm"] = True."""
+
+
+def confirm(opts: dict | None, explain: str) -> None:
+    """Без подтверждения владельца — NeedConfirm с пояснением (Р6). Модуль зовёт это до того, как что-то менять."""
+    if (opts or {}).get("confirm") is not True:
+        raise NeedConfirm(explain)
+
+
+def adapter_name(text) -> str:
+    """Имя сетевого адаптера из ввода: строка без управляющих символов. Есть ли такой адаптер — решает модуль."""
+    if not isinstance(text, str) or not text.strip():
+        raise UserError("Нужно имя сетевого адаптера (как в «tool adapters»)")
+    value = text.strip()
+    if len(value) > 256 or any(ord(c) < 32 for c in value):
+        raise UserError("Непонятное имя адаптера")
+    return value
 
 
 class Stopped(Exception):
@@ -53,7 +84,7 @@ class Context:
     clock/sleep/guard — подменяются в тестах."""
 
     def __init__(self, on_progress=None, stop: threading.Event | None = None, seconds: float = MAX_SECONDS,
-                 clock=time.monotonic, sleep=None, guard: probe.Guard | None = None):
+                 clock=time.monotonic, sleep=None, guard: probe.Guard | None = None, journal=None):
         self.on_progress = on_progress
         self.stop = stop or threading.Event()
         self.clock = clock
@@ -62,6 +93,22 @@ class Context:
         self.started = clock()
         self.deadline = self.started + min(float(seconds), MAX_SECONDS)
         self.stopped: str | None = None
+        self.journal = journal          # lanmap.journal.Journal; None — свой при первой записи
+        self.logged: bool | None = None  # действие записано в журнал: True / False (не вышло) / None (не было)
+
+    def log(self, subject: str | None, text: str, *, level: str = "ok", cause: str | None = None,
+            fields: dict | None = None) -> bool:
+        """Строка в журнале о действии на этом ПК (Р6). Сбой записи не отменяет сделанного — тогда False."""
+        try:
+            if self.journal is None:
+                from lanmap.journal import Journal
+                self.journal = Journal()
+            self.journal.write(JOURNAL_JOB, subject, "action", cause=cause, text=text,
+                               fields={"level": level, **(fields or {})})
+            self.logged = True
+        except (OSError, ValueError, UserError):
+            self.logged = False
+        return self.logged
 
     def progress(self, **kw) -> None:
         if self.on_progress:
@@ -205,7 +252,7 @@ def run(name: str, target: str | None = None, opts: dict | None = None, ctx: Con
     if need is None and target:
         raise UserError(f"{name}: адрес не нужен")
     if target:
-        target = host(target)
+        target = adapter_name(target) if need == "adapter" else host(target)
     ctx = ctx or Context()
     opts = dict(opts or {})
     opts.setdefault("tool", name)
@@ -215,6 +262,8 @@ def run(name: str, target: str | None = None, opts: dict | None = None, ctx: Con
         out = result(name, target, "warn", "Остановлено до первого результата", ctx=ctx)
     out["stopped"] = ctx.stopped
     out["seconds"] = ctx.elapsed()
+    if name in ACTIONS:
+        out["logged"] = ctx.logged
     return out
 
 
@@ -224,6 +273,8 @@ def text(res: dict) -> list[str]:
     lines = [f'{icon} {res["verdict"]}']
     if res.get("stopped"):
         lines.append("  (остановлено владельцем)" if res["stopped"] == "owner" else "  (вышло время)")
+    if res.get("logged") is False:
+        lines.append("  (записать действие в журнал не удалось)")
     mod = module(res["tool"])
     if hasattr(mod, "text"):
         return lines + list(mod.text(res))
