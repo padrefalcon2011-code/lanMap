@@ -1533,3 +1533,34 @@ function open(){if(!dlg){dlg=document.createElement('dialog');dlg.className='set
 return {mount,open};
 })();
 """
+
+
+# Открытая вкладка отмечается у сервера долгим запросом /api/here (server.Presence). Второй запуск LanMap
+# зовёт её вместо новой вкладки: в заголовке «● LanMap уже здесь», пока на вкладку не посмотрят.
+# Таймеры фоновой вкладки браузер замедляет до раза в минуту, ответ на сетевой запрос — нет.
+# Долгий запрос держит одна вкладка (Web Locks): у браузера на адрес не больше 6 соединений, и десяток
+# открытых вкладок занял бы их все. Закрылась она — замок берёт следующая.
+PRESENCE_JS = r"""
+(()=>{const T=window.LANMAP&&window.LANMAP.token;if(!T||!window.fetch)return;
+ const id=(Math.random().toString(36).slice(2)+Date.now().toString(36)).replace(/[^a-z0-9]/g,'').slice(0,40);
+ const H={'X-LanMap-Token':T};let n=null,run=false,blink=null,title=null;
+ function calm(){if(blink){clearInterval(blink);blink=null;}if(title!==null){document.title=title;title=null;}}
+ function ring(){if(title===null)title=document.title;const mark='● LanMap уже здесь';document.title=mark;
+  if(blink)return;let on=true,seen=0;const end=Date.now()+600000;
+  blink=setInterval(()=>{if(!document.hidden&&document.hasFocus())seen++;
+   if(seen>4||Date.now()>end){calm();return;}on=!on;document.title=on?mark:title;},900);}
+ async function loop(){run=true;let fails=0;n=null;
+  while(run){let j;
+   try{const r=await fetch('/api/here?id='+id+(n===null?'':'&n='+n),{headers:H,cache:'no-store'});
+    if(!r.ok)break;j=await r.json();fails=0;}
+   catch(e){if(++fails>=3)break;await new Promise(ok=>setTimeout(ok,3000));continue;}
+   if(j.attention)ring();n=j.n;}
+  run=false;}
+ function start(){if(run)return;
+  try{if(navigator.locks){navigator.locks.request('lanmap-here-'+location.port,()=>loop());return;}}catch(e){}
+  loop();}
+ addEventListener('pagehide',()=>{if(!run)return;run=false;try{fetch('/api/bye',{method:'POST',keepalive:true,
+  headers:Object.assign({'Content-Type':'application/json'},H),body:JSON.stringify({id})});}catch(e){}});
+ addEventListener('pageshow',e=>{if(e.persisted)start();});
+ start();})();
+"""

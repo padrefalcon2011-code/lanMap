@@ -165,6 +165,78 @@ class Job:
             self.data.update(out, running=False)
 
 
+class Presence:
+    """Открытые вкладки LanMap (второй запуск не открывает лишнюю, а зовёт открытую).
+
+    Вкладка держит долгий запрос /api/here: сервер отвечает на него через HOLD секунд или сразу, когда кто-то
+    позвал (attention). Ответ сетевого запроса фоновую вкладку не ждёт, в отличие от таймеров. Позвать —
+    счётчик calls + ожидание до ACK секунд, что хоть одна вкладка переспросила с новым номером: вкладка,
+    закрытая без «пока» (/api/bye), не ответит, и тогда второй запуск откроет новую."""
+    HOLD = 25.0
+    ACK = 3.0
+    ID = re.compile(r"[a-z0-9]{6,40}")
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.cond = threading.Condition()
+        self.calls = 0
+        self.acked = 0
+        self.waiting: dict[str, int] = {}
+        self.last_exit = float("-inf")  # вкладка только что получила ответ и вот-вот переспросит
+
+    def wait(self, pid: str, n: int | None, hold: float | None = None) -> dict:
+        """Долгий запрос вкладки. n — номер последнего зова, который она видела (None — первый запрос)."""
+        hold = self.HOLD if hold is None else hold
+        with self.cond:
+            if n is None:
+                return {"n": self.calls, "attention": False}
+            if n >= self.calls:
+                self.acked = max(self.acked, min(n, self.calls))
+                self.cond.notify_all()
+            if n < self.calls:  # зов был, пока вкладка переспрашивала
+                return {"n": self.calls, "attention": True}
+            self.waiting[pid] = self.waiting.get(pid, 0) + 1
+            try:
+                end = self.clock() + hold
+                while self.calls <= n:
+                    left = end - self.clock()
+                    if left <= 0:
+                        break
+                    self.cond.wait(min(left, 1.0))
+            finally:
+                if pid in self.waiting:
+                    self.last_exit = self.clock()
+                left_over = self.waiting.get(pid, 1) - 1
+                if left_over > 0:
+                    self.waiting[pid] = left_over
+                else:
+                    self.waiting.pop(pid, None)
+            return {"n": self.calls, "attention": self.calls > n}
+
+    def bye(self, pid: str) -> None:
+        with self.cond:
+            self.waiting.pop(pid, None)
+            if not self.waiting:
+                self.last_exit = float("-inf")
+
+    def attention(self, ack: float | None = None) -> bool:
+        """Позвать открытые вкладки. True — хоть одна откликнулась (новая вкладка не нужна)."""
+        ack = self.ACK if ack is None else ack
+        with self.cond:
+            if not self.waiting and self.clock() - self.last_exit > self.ACK:
+                return False
+            self.calls += 1
+            target = self.calls
+            self.cond.notify_all()
+            end = self.clock() + ack
+            while self.acked < target:
+                left = end - self.clock()
+                if left <= 0:
+                    return False
+                self.cond.wait(min(left, 0.2))
+            return True
+
+
 class State:
     """Состояние сервера: токен, замок на запись в data/, ход среза, «Найти устройство»."""
 
@@ -181,6 +253,7 @@ class State:
         self.scan = {"running": False, "stages": [], "error": None, "snapshot": None}
         self.stopping = False
         self.jobs = {"oui": Job(), "probe": Job(), "link": Job(), "vpn": Job()}
+        self.presence = Presence()
 
     def scan_status(self) -> dict:
         with self.scan_lock:
@@ -267,6 +340,15 @@ class State:
             self.scan.update(result, running=False)
 
 
+def _with_presence(html: str, token: str) -> str:
+    """Токен для скриптов страницы (window.LANMAP) и отметка «вкладка открыта» (PRESENCE_JS)."""
+    from lanmap.report_assets import PRESENCE_JS
+    boot = f"<script>window.LANMAP={json.dumps({'token': token})};</script>"
+    html = html.replace("<head>", "<head>" + boot, 1) if "<head>" in html else boot + html
+    script = f"<script>{PRESENCE_JS}</script>"
+    return html.replace("</body>", script + "</body>", 1) if "</body>" in html else html + script
+
+
 def _report_path() -> Path | None:
     """Отчёт последнего собранного среза — того же, в который пишут кнопки (ops.latest)."""
     from lanmap.scan import latest_snapshot
@@ -344,6 +426,8 @@ class Handler(BaseHTTPRequestHandler):
         # в режиме трея лог — файл: обычные запросы (страница спрашивает раз в несколько секунд) не пишем
         if getattr(self.server, "quiet", False) and (str(code)[:1] in "123" or str(code) == "404"):
             return
+        if str(code) == "200" and urlsplit(getattr(self, "path", "")).path in ("/api/here", "/api/bye"):
+            return  # отметки открытых вкладок — каждые 25 с, в консоли они только шумят
         super().log_request(code, size)
 
     def log_message(self, fmt: str, *args) -> None:
@@ -385,7 +469,8 @@ class Handler(BaseHTTPRequestHandler):
                     journal_events = monitor.journal.read(limit=250)
                 except OSError:
                     journal_events = []
-                html = render(monitor.status(), self.state.token, event, journal_events)
+                html = _with_presence(render(monitor.status(), self.state.token, event, journal_events),
+                                      self.state.token)
                 return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
             return self._page()
         if url.path.startswith("/api/"):
@@ -393,6 +478,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(403, {"error": "нет доступа"})
             if url.path == "/api/ping":  # второй запуск проверяет, что по этому порту — LanMap с этим ключом
                 return self._json(200, {"lanmap": True})
+            if url.path == "/api/here":  # открытая вкладка: долгий запрос, ответ — когда позвали или через HOLD
+                query = parse_qs(url.query)
+                pid = query.get("id", [""])[0]
+                n = query.get("n", [""])[0]
+                if not Presence.ID.fullmatch(pid) or (n and not re.fullmatch(r"[0-9]{1,9}", n)):
+                    return self._json(400, {"error": "неверный запрос"})
+                return self._json(200, self.state.presence.wait(pid, int(n) if n else None))
             if url.path == "/api/autostart":
                 return self._autostart(None)
             if url.path == "/api/scan":
@@ -442,8 +534,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     html = html.replace('<span id="tray-status"', journal + '<span id="tray-status"', 1)
             html = html.replace("</body>", f"<script>{TRAY_JS}</script></body>", 1)
-        boot = f"<script>window.LANMAP={json.dumps({'token': self.state.token})};</script>"
-        html = html.replace("<head>", "<head>" + boot, 1) if "<head>" in html else boot + html
+        html = _with_presence(html, self.state.token)
         self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
 
     def do_POST(self) -> None:
@@ -472,6 +563,13 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._json(400, {"error": "нужен объект JSON"})
         route = urlsplit(self.path).path
+        if route == "/api/bye":  # вкладка закрывается: больше её не звать
+            pid = body.get("id")
+            if isinstance(pid, str) and Presence.ID.fullmatch(pid):
+                self.state.presence.bye(pid)
+            return self._json(200, {"ok": True})
+        if route == "/api/attention":  # второй запуск: позвать открытую вкладку вместо новой
+            return self._json(200, {"page": self.state.presence.attention()})
         if route == "/api/shutdown":
             if not self.state.prepare_shutdown():
                 return self._json(409, {"error": "Идёт срез — выключить можно, когда он закончится"})

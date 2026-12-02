@@ -148,6 +148,9 @@ class Tray:
         return True
 
     def _open(self, journal=False, event_id=None):
+        # «Открыть LanMap»: если вкладка уже открыта — позвать её, а не открывать ещё одну
+        if not journal and event_id is None and self.httpd.state.presence.attention():
+            return
         webbrowser.open(server.url_for(self.httpd, "/monitor" if journal else "/", event_id))
 
     def _announce(self, items):

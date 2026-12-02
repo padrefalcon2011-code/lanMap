@@ -173,6 +173,22 @@ def alive(info: dict, timeout: float = PING_TIMEOUT) -> bool:
         return False
 
 
+def attention(info: dict, timeout: float = 6.0) -> bool:
+    """Позвать открытую вкладку работающего LanMap (server.Presence). True — вкладка откликнулась,
+    новую открывать не нужно; любой сбой — False (тогда откроется новая, как раньше)."""
+    request = urllib.request.Request(f"http://127.0.0.1:{info['port']}/api/attention", data=b"{}", method="POST",
+                                     headers={"X-LanMap-Token": info["token"], "Content-Type": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return response.status == 200 and json.loads(response.read()).get("page") is True
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return False
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def find_running(wait: float = 0.0, path: Path | None = None, sleep=time.sleep) -> dict | None:
     """Сведения о работающем LanMap. wait — сколько ждать, пока стартующий допишет run.json."""
     deadline = time.monotonic() + wait

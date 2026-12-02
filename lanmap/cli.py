@@ -233,9 +233,13 @@ def cmd_serve(args) -> int:
             if info is None:
                 print("LanMap уже запущен, но не отвечает. Открой его из значка в трее или подожди минуту.")
                 return 1
-            if not args.no_open:
+            if args.no_open:
+                print("LanMap уже работает.")
+            elif instance.attention(info):  # вкладка уже открыта — зовём её, а не плодим новую
+                print("LanMap уже открыт во вкладке браузера — её заголовок мигает: «● LanMap уже здесь».")
+            else:
                 webbrowser.open(instance.url(info))
-            print("LanMap уже работает — открыл его в браузере." if not args.no_open else "LanMap уже работает.")
+                print("LanMap уже работает — открыл его в браузере.")
             return 0
         return _serve(args)
 
