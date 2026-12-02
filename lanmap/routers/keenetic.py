@@ -385,13 +385,15 @@ def _vpn(data: dict, errors: dict) -> tuple[list[dict], list[str]]:
             role = "client"   # у пира задан адрес сервера — мы подключаемся
         else:
             role = "server" if conf["peers"] else None  # пиры без адреса — подключаются к нам
+        lp = wg.get("listen-port")
+        listen_port = lp if isinstance(lp, int) and not isinstance(lp, bool) and 0 < lp < 65536 else None
         via = next((p.get("via") for p in _list(wg.get("peer")) if isinstance(p, dict) and p.get("via")), None)
         address = f.get("address") if f.get("address") not in (None, "", "0.0.0.0") else None
         uptime = f.get("uptime") if isinstance(f.get("uptime"), int) and not isinstance(f.get("uptime"), bool) else None
         tunnels.append({
             "id": iid, "kind": kind, "role": role, "label": f.get("description") or None,
             "enabled": enabled, "link": link, "uptime_s": uptime, "address": address, "via": via,
-            "amnezia": conf.get("amnezia") if conf else None, "peers": peers,
+            "amnezia": conf.get("amnezia") if conf else None, "listen_port": listen_port, "peers": peers,
         })
     return tunnels, list(VPN_KINDS)
 

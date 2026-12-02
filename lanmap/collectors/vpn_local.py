@@ -555,10 +555,39 @@ def merge(adapters, services, ras_entries, ras_conns, pbk, wg, counters, route_i
     return out
 
 
+# ---------- реестр: L2TP без IPsec ----------
+
+RASMAN_PARAMS = r"SYSTEM\CurrentControlSet\Services\RasMan\Parameters"
+
+
+def _read_registry(path: str, name: str):
+    """Значение из HKLM (путь, имя); нет ключа или значения — None. Только чтение."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+            return winreg.QueryValueEx(key, name)[0]
+    except FileNotFoundError:
+        return None
+
+
+def prohibit_ipsec(reader=None) -> bool | None:
+    """ProhibitIpSec = 1: Windows соединяет L2TP без шифрования IPsec (общий параметр, не на каждое подключение).
+    True / False; None — не прочитано (не Windows, нет доступа). Нет значения — по умолчанию IPsec включён (False)."""
+    if reader is None:
+        if os.name != "nt":
+            return None
+        reader = _read_registry
+    try:
+        value = reader(RASMAN_PARAMS, "ProhibitIpSec")
+    except Exception:
+        return None
+    return value == 1 and not isinstance(value, bool)
+
+
 # ---------- сбор ----------
 
 def collect(anchor: str | None = None, *, api=None, run=subprocess.run, now=time.time, route=None,
-            rules=None) -> dict:
+            rules=None, registry=None) -> dict:
     """Туннели этого ПК: {"tunnels", "checked", "errors", "route": {if_index, tunnel} | None}.
     Сбой одного источника попадает в errors и не мешает остальным."""
     rules = rules or load_rules()
@@ -617,6 +646,11 @@ def collect(anchor: str | None = None, *, api=None, run=subprocess.run, now=time
         except Exception as e:
             errors["route"] = str(e) or type(e).__name__
     tunnels = merge(ads, svcs, ents, conns, pbk, wg, cnt, route_if, rules)
+    if any("ras" in t["source"] for t in tunnels):
+        ipsec_off = prohibit_ipsec(registry)  # общий для всех записей VPN Windows; None — не прочитано
+        for t in tunnels:
+            if "ras" in t["source"]:
+                t["prohibit_ipsec"] = ipsec_off
     if route_if is not None:
         route_info = {"if_index": route_if,
                       "tunnel": next((t["id"] for t in tunnels if t["default_route"]), None)}

@@ -539,8 +539,9 @@ def _fw_row(f: dict, by_ip: dict, present: set[str], chip: str = "") -> str:
               if dev else f'<span class="who">{icon("unknown", "s")}{e(f.get("to_ip") or "?")}</span>')
     proto = (f.get("protocol") or "").upper()
     kind = (f.get("kind") or "").upper()
+    tag = f'<span class="pc warn">{icon("shield", "s")}VPN-сервер</span>' if f.get("kind") == "vpn" else ""
     return (f'<div class="door">{chip}<span class="src" title="{e(kind)}: порт снаружи">{icon("globe")}'
-            f'{e(proto)} {e(f.get("port") or "")}</span><span class="arr">{icon("arrow")}</span>{target}'
+            f'{e(proto)} {e(f.get("port") or "")}</span><span class="arr">{icon("arrow")}</span>{target}{tag}'
             f'<span class="mono muted">{e(f.get("to_ip") or "")}:{e(f.get("to_port") or "")}</span>'
             f'{"<span class=desc>" + e(f["description"]) + "</span>" if f.get("description") else ""}</div>')
 

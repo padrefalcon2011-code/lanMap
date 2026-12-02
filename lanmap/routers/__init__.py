@@ -19,6 +19,7 @@
             "role" (client/server/None — неизвестно), "label" (имя туннеля в роутере), "enabled" (включён в настройках),
             "link" (канал поднят: True/False/None), "uptime_s", "address" (адрес в туннеле), "via" (через какой WAN),
             "amnezia" (WireGuard с обфускацией AmneziaWG: True/False/None — не знаем),
+            "listen_port" (порт, на котором WireGuard-сервер роутера слушает снаружи: int или None — не читали),
             "peers": [{"fp" (sha256[:12] публичного ключа), "label", "endpoint" ("хост:порт" сервера или клиента),
                        "last_handshake_s" (секунд назад; None — рукопожатия не было или неизвестно),
                        "handshake" ("never"/"seen"/None), "rx", "tx", "online", "enabled",

@@ -299,6 +299,123 @@ def _smb1(ctx: Ctx) -> tuple[bool, list[dict]]:
     return True, hits
 
 
+# --- VPN (V7) -------------------------------------------------------------------------------
+
+STALE_PEER_DAYS = 90
+
+
+def _gateway(ctx: Ctx) -> dict | None:
+    return next((d for d in ctx.devices if d.get("is_gateway")), None)
+
+
+def _local(ctx: Ctx) -> dict | None:
+    return next((d for d in ctx.devices if d.get("is_local")), None)
+
+
+def vpn_router_known(model: dict, *kinds: str) -> bool:
+    """Роутер прочитал туннели этих видов целиком: нет вида в vpn_kinds — «нечем проверить», а не «VPN нет»."""
+    have = (model.get("router") or {}).get("vpn_kinds") or ()
+    return bool(kinds) and all(k in have for k in kinds)
+
+
+def vpn_pc_known(model: dict) -> bool:
+    """VPN этого ПК прочитан: есть raw/vpn.json среза и VPN Windows (RAS) не дал ошибки."""
+    raw = model.get("vpn")
+    return isinstance(raw, dict) and "ras" not in (raw.get("pc_errors") or {})
+
+
+def _tunnel_name(t: dict) -> str:
+    """Имя туннеля или пира — подпись владельца: в detail для отчёта можно, в «Спросить ИИ» — нет (поле ai_detail)."""
+    return str(t.get("label") or t.get("src_label") or t.get("id") or "без имени")
+
+
+def _pc_tunnels(model: dict) -> list[dict]:
+    return [t for t in (model.get("vpn") or {}).get("tunnels") or [] if t.get("where") == "pc"]
+
+
+def _pptp(ctx: Ctx) -> tuple[bool, list[dict]]:
+    router_ok, pc_ok = vpn_router_known(ctx.model, "pptp"), vpn_pc_known(ctx.model)
+    if not (router_ok or pc_ok):
+        return False, []
+    hits = []
+    gw, me = _gateway(ctx), _local(ctx)
+    if router_ok and gw:
+        names = [_tunnel_name(t) for t in (ctx.model["router"].get("vpn") or []) if t.get("kind") == "pptp"]
+        if names:
+            hits.append(_hit(gw, f"PPTP на роутере: {len(names)} ({', '.join(names)})", "confirmed",
+                             extra={"router_based": True, "ai_detail": f"PPTP на роутере: {len(names)}"}))
+    if pc_ok and me:
+        names = [_tunnel_name(t) for t in _pc_tunnels(ctx.model) if t.get("kind") == "pptp"]
+        if names:
+            hits.append(_hit(me, f"PPTP на этом компьютере: {len(names)} ({', '.join(names)})", "confirmed",
+                             extra={"platform": "windows", "pc_only": True,
+                                    "ai_detail": f"PPTP на этом компьютере: {len(names)}"}))
+    return True, hits
+
+
+def _l2tp_no_ipsec(ctx: Ctx) -> tuple[bool, list[dict]]:
+    if not vpn_pc_known(ctx.model):
+        return False, []
+    l2tp = [t for t in _pc_tunnels(ctx.model) if t.get("kind") == "l2tp"]
+    # L2TP есть, а параметр реестра не прочитан (старый срез, не Windows) — «нечем проверить»
+    if l2tp and all(t.get("prohibit_ipsec") is None for t in l2tp):
+        return False, []
+    me = _local(ctx)
+    off = [t for t in l2tp if t.get("prohibit_ipsec") is True]
+    if not (off and me):
+        return True, []
+    names = ", ".join(_tunnel_name(t) for t in off)
+    return True, [_hit(me, f"L2TP без шифрования: в Windows запрещён IPsec ({names})", "confirmed",
+                       extra={"platform": "windows", "pc_only": True,
+                              "ai_detail": f"L2TP без шифрования: в Windows запрещён IPsec, подключений {len(off)}"})]
+
+
+def _server_tunnels(model: dict) -> list[dict]:
+    return [t for t in (model.get("router") or {}).get("vpn") or [] if t.get("role") == "server"]
+
+
+def _stale_peer(ctx: Ctx) -> tuple[bool, list[dict]]:
+    gw = _gateway(ctx)
+    if not vpn_router_known(ctx.model, "wireguard") or not gw:
+        return False, []
+    limit = STALE_PEER_DAYS * 86400
+    stale = []
+    for t in _server_tunnels(ctx.model):
+        if t.get("enabled") is False:   # выключенный сервер никого не пускает, а его «давность» — это просто выключенность
+            continue
+        for p in t.get("peers") or []:
+            hs = p.get("last_handshake_s")
+            # never — не считаем: после перезагрузки роутера у живых пиров рукопожатий тоже нет
+            if p.get("enabled") is not False and p.get("handshake") == "seen" and isinstance(hs, int) and hs > limit:
+                stale.append({"fp": p.get("fp"), "label": p.get("label"), "days": hs // 86400,
+                              "tunnel": _tunnel_name(t)})
+    if not stale:
+        return True, []
+    shown = ", ".join(f'{s["label"] or "ключ " + str(s["fp"])} — {s["days"]} дн.' for s in stale)
+    return True, [_hit(gw, f"ключей без подключений больше {STALE_PEER_DAYS} дней: {len(stale)} ({shown})", "confirmed",
+                       extra={"router_based": True, "peers": stale,
+                              "ai_detail": f"ключей без подключений больше {STALE_PEER_DAYS} дней: {len(stale)}"})]
+
+
+def _vpn_server(ctx: Ctx) -> tuple[bool, list[dict]]:
+    gw = _gateway(ctx)
+    if not vpn_router_known(ctx.model, "wireguard") or not gw:
+        return False, []
+    on = [t for t in _server_tunnels(ctx.model) if t.get("enabled") is True]
+    if not on:
+        return True, []
+    reach = (ctx.model.get("igd") or {}).get("external_scope")
+    behind_nat = reach in ("cgnat", "private")
+    names = ", ".join(_tunnel_name(t) + (f' (порт {t["listen_port"]})' if t.get("listen_port") else "") for t in on)
+    detail = f"VPN-сервер роутера включён: {len(on)} ({names})"
+    if behind_nat:
+        detail += "; внешний адрес из сети провайдера — снаружи до него, скорее всего, не достучаться"
+    return True, [_hit(gw, detail, "likely" if behind_nat else "confirmed",
+                       extra={"router_based": True, "reach": reach,
+                              "ai_detail": f"VPN-сервер роутера включён: {len(on)}"
+                                           + ("; внешний адрес из сети провайдера" if behind_nat else "")})]
+
+
 CHECKS: list[Check] = [
     Check(
         id="UPNP_PORT_MAPPINGS", title="Устройство само открыло себе дверь из интернета", icon="globe", priority=1,
@@ -592,6 +709,128 @@ CHECKS: list[Check] = [
         verify="В новом срезе SMB этого устройства требует подпись.",
         detect=_smb_signing, needs="в срезе нет опроса SMB",
     ),
+    Check(
+        id="VPN_PPTP", title="VPN по устаревшему протоколу PPTP", icon="lock", priority=2,
+        criteria=["E4"], who="lan", stake=["passwords", "network"],
+        risk="PPTP — старый вид VPN, и его шифрование (MS-CHAPv2) давно взломано: записанный трафик можно расшифровать, "
+             "а пароль подключения — подобрать за считанные часы. Выглядит как защищённое соединение, но от чужих "
+             "глаз почти не защищает. Лучше WireGuard, IKEv2, OpenVPN или SSTP.",
+        scheme=[("home", "Кто-то на пути", "провайдер, чужая Wi-Fi", "warn"), ("@dev", "", "PPTP-туннель", "")],
+        links=[("записывает трафик", "r")],
+        threat=[("eye", "прочтут трафик"), ("key", "подберут пароль VPN")],
+        todo=[("search", "Узнай, куда ведёт туннель"), ("@dev", "Смени тип на WireGuard или IKEv2"),
+              ("x", "Не нужен — удали")],
+        steps=[
+            "Узнай, зачем нужен этот туннель и куда он ведёт (работа, домашний сервер, старый провайдер).",
+            "Попроси у владельца сервера современный вариант: WireGuard, IKEv2, OpenVPN или SSTP — и переключи подключение.",
+            "Туннель не нужен — удали его. Пароль от PPTP смени везде, где он повторялся.",
+        ],
+        vendor_steps={
+            "windows": [
+                "Узнай, куда ведёт подключение, и попроси у владельца сервера современный тип (IKEv2, SSTP, WireGuard).",
+                "«Параметры → Сеть и Интернет → VPN»: выбери подключение → «Изменить» → «Тип VPN» — смени с PPTP "
+                "на IKEv2 или SSTP (если сервер так умеет).",
+                "Подключение не нужно — там же «Удалить».",
+            ],
+        },
+        router_steps={
+            "keenetic": ["Роутер Keenetic (путь по документации, в твоей прошивке может отличаться): «Интернет → "
+                         "Другие подключения → VPN-подключения» — открой PPTP-подключение и удали его или замени "
+                         "на WireGuard / IKEv2."],
+            "": ["На роутере найди раздел VPN-подключений и удали PPTP или замени на WireGuard / IKEv2 / OpenVPN."],
+        },
+        breaks="Пропадёт доступ к тому, что открывалось через этот VPN, пока не настроишь замену.",
+        rollback="Создай подключение заново с теми же данными сервера.",
+        verify="В новом срезе нет туннелей PPTP на роутере и на этом компьютере.",
+        detect=_pptp, needs="в срезе нет данных VPN роутера (нужен вход в роутер) и этого компьютера",
+    ),
+    Check(
+        id="VPN_L2TP_NO_IPSEC", title="L2TP-подключение без шифрования IPsec", icon="lock", priority=2,
+        criteria=["E4"], who="lan", stake=["passwords", "network"],
+        risk="L2TP сам ничего не шифрует: шифрование ему даёт IPsec. В реестре этого компьютера стоит запрет IPsec "
+             "(ProhibitIpSec = 1), поэтому подключения L2TP идут открытым текстом. Всё, что ты шлёшь через такой VPN, "
+             "видит любой на пути. Обычно этот параметр включают ради «заработало за NAT» и забывают.",
+        scheme=[("home", "Кто-то на пути", "провайдер, чужая Wi-Fi", "warn"), ("@dev", "", "L2TP без IPsec", "")],
+        links=[("читает открытый трафик", "r")],
+        threat=[("eye", "видят трафик"), ("key", "видят пароли")],
+        todo=[("@dev", "Верни IPsec для L2TP"), ("wrench", "Не выходит — смени тип VPN")],
+        steps=[
+            "Верни шифрование: удали значение ProhibitIpSec из ветки реестра HKLM\\SYSTEM\\CurrentControlSet\\Services\\"
+            "RasMan\\Parameters (или поставь 0) и перезагрузи компьютер.",
+            "Если сервер L2TP/IPsec за NAT и без параметра не подключается, лучше сменить тип VPN на IKEv2, SSTP или WireGuard.",
+        ],
+        vendor_steps={
+            "windows": [
+                "Это правка реестра, запомни прежнее значение. Открой regedit от имени администратора → "
+                "HKLM\\SYSTEM\\CurrentControlSet\\Services\\RasMan\\Parameters.",
+                "Значение ProhibitIpSec удали (или поставь 0) и перезагрузи компьютер.",
+                "Подключение перестало работать — сервер не принимает L2TP/IPsec за NAT. Тогда смени тип VPN "
+                "в «Параметры → Сеть и Интернет → VPN» на IKEv2 или SSTP.",
+            ],
+        },
+        breaks="Подключение к серверу L2TP может перестать работать, если сервер стоит за NAT и не настроен под IPsec.",
+        rollback="Верни значение ProhibitIpSec = 1 (DWORD) в той же ветке реестра и перезагрузи компьютер.",
+        verify="Кнопка «Перепроверить» или новый срез: ProhibitIpSec не равен 1.",
+        detect=_l2tp_no_ipsec, needs="в срезе нет данных VPN этого компьютера (или параметр реестра не прочитан, "
+                                     "или это не Windows) — сделай новый срез",
+    ),
+    Check(
+        id="VPN_STALE_PEER", title="Забытый ключ доступа к VPN-серверу роутера", icon="key", priority=3,
+        criteria=["E2"], who="internet", stake=["network", "files"],
+        risk="У VPN-сервера роутера есть ключ, которым больше трёх месяцев никто не подключался. Скорее всего, это "
+             "потерянный телефон, старый ноутбук или человек, которому ты давал доступ. Ключ по-прежнему открывает "
+             "дорогу в домашнюю сеть из интернета: кто бы им ни владел, он зайдёт без пароля. Если ключ нужен "
+             "редко (поездки, дача), отметь находку «принята осознанно».",
+        scheme=[("globe", "Интернет", "владелец старого ключа", "warn"),
+                ("router", "VPN роутера", "ключ ещё действует", "warn"), ("home", "Твоя сеть", "", "")],
+        links=[("заходит по ключу", "r"), ("пускает", "r")],
+        threat=[("key", "чужой ключ работает"), ("home", "доступ в твою сеть")],
+        todo=[("search", "Выясни, чей это ключ"), ("x", "Не нужен — удали пира"),
+              ("check", "Редко нужен — отметь «осознанно»")],
+        steps=[
+            "Сопоставь ключ с устройством или человеком: метка пира и отпечаток указаны в находке.",
+            "Ключ не нужен — удали пира в настройках VPN-сервера роутера. Нужен редко — оставь и отметь находку "
+            "«принята осознанно».",
+            "Устройство потеряно или человек больше не доверенный — удали пира сразу.",
+        ],
+        router_steps={
+            "keenetic": ["Роутер Keenetic (путь по документации, в твоей прошивке может отличаться): «Интернет → "
+                         "Другие подключения → WireGuard» → открой сервер → в списке пиров удали ненужный."],
+            "": ["В настройках VPN-сервера роутера найди список пиров (клиентов) и удали ненужный."],
+        },
+        breaks="Устройство с удалённым ключом больше не сможет подключиться к дому по VPN.",
+        rollback="Добавь пира заново: на устройстве создай новый ключ и внеси его в настройки сервера.",
+        verify="В новом срезе у сервера нет пиров с давностью больше 90 дней, или находка отмечена «принята осознанно».",
+        detect=_stale_peer, needs="нужен вход в роутер с чтением WireGuard (python -m lanmap router login)",
+    ),
+    Check(
+        id="VPN_SERVER_OPEN", title="VPN-сервер роутера принимает подключения из интернета", icon="router", priority=3,
+        criteria=["E2"], who="internet", stake=["network"],
+        risk="Включённый VPN-сервер на роутере — это осознанная дверь: из интернета на нём ждут ключ. WireGuard "
+             "молчит на запросы без верного ключа, поэтому это одна из самых безопасных дверей, но надёжна она ровно "
+             "настолько, насколько надёжны выданные ключи. Пользуешься ею — отметь «принята осознанно». Не помнишь, "
+             "зачем она, — выключи.",
+        scheme=[("globe", "Интернет", "ищут открытые порты", "warn"),
+                ("router", "Роутер", "VPN-сервер включён", "warn"), ("home", "Твоя сеть", "", "")],
+        links=[("нужен ключ", "r"), ("пускает", "r")],
+        threat=[("key", "утёкший ключ — вход в сеть"), ("search", "забытый сервер")],
+        todo=[("question", "Пользуешься сервером?"), ("check", "Да — отметь «осознанно»"), ("router", "Нет — выключи")],
+        steps=[
+            "Вспомни, кто и зачем подключается к этому серверу. Нужен (доступ из дома, поездки) — оставь и отметь "
+            "находку «принята осознанно».",
+            "Не нужен — выключи VPN-сервер на роутере, а ключи, которые больше не нужны, удали.",
+            "Проверь список пиров: лишние ключи удали (находка про забытые ключи подскажет).",
+        ],
+        router_steps={
+            "keenetic": ["Роутер Keenetic (путь по документации, в твоей прошивке может отличаться): «Интернет → "
+                         "Другие подключения → WireGuard» → выключи переключатель у сервера."],
+            "": ["В настройках роутера найди VPN-сервер и выключи его."],
+        },
+        breaks="Перестанет работать подключение к дому по VPN: с телефона и ноутбука вне дома.",
+        rollback="Включи сервер обратно в том же разделе: ключи сохраняются.",
+        verify="В новом срезе нет включённого VPN-сервера на роутере, или находка отмечена «принята осознанно».",
+        detect=_vpn_server, needs="нужен вход в роутер с чтением WireGuard (python -m lanmap router login)",
+    ),
 ]
 BY_ID = {c.id: c for c in CHECKS}
 
@@ -860,7 +1099,7 @@ def device_steps(check: Check, finding: dict, router_vendor: str | None = None) 
     # Этот компьютер: инструкция под его ОС (ключ platform), а не под производителя железа
     name, steps = _pick({"": check.steps, **check.vendor_steps}, finding.get("platform") or finding.get("vendor"))
     rname = None
-    if check.router_steps:
+    if check.router_steps and not finding.get("pc_only"):  # находка про этот ПК — шаги про роутер не нужны
         rname, rsteps = _pick(check.router_steps, router_vendor)
         steps = steps + rsteps
     return steps, name is not None, rname

@@ -25,7 +25,8 @@ PORTS = {"TELNET_OPEN": [23], "CAMERA_XM_PORT": [34567], "ADB_EXPOSED": [5555],
          "NAS_EXTRA_SERVICES": sorted(security.NAS_EXTRA_PORTS)}
 SMB_CHECKS = {"SMB_SIGNING", "SMB1_ENABLED"}
 FORWARD_CHECKS = {"UPNP_PORT_MAPPINGS", "STATIC_PORT_FORWARD"}
-SUPPORTED = set(PORTS) | SMB_CHECKS | FORWARD_CHECKS | {"CAMERA_ONVIF_ANON", "CAMERA_PASSWORD_LEAK"}
+VPN_CHECKS = {"VPN_PPTP", "VPN_L2TP_NO_IPSEC", "VPN_STALE_PEER", "VPN_SERVER_OPEN"}
+SUPPORTED = set(PORTS) | SMB_CHECKS | FORWARD_CHECKS | VPN_CHECKS | {"CAMERA_ONVIF_ANON", "CAMERA_PASSWORD_LEAK"}
 
 GONE = {
     "TELNET_OPEN": "порт 23 закрыт",
@@ -38,6 +39,10 @@ GONE = {
     "CAMERA_PASSWORD_LEAK": "без пароля камера больше не выдаёт адрес кадра с паролем",
     "UPNP_PORT_MAPPINGS": "у роутера нет UPnP-пробросов к устройству",
     "STATIC_PORT_FORWARD": "у роутера нет пробросов к устройству",
+    "VPN_PPTP": "PPTP-туннелей больше нет",
+    "VPN_L2TP_NO_IPSEC": "IPsec для L2TP больше не запрещён",
+    "VPN_STALE_PEER": "забытых ключей у VPN-сервера больше нет",
+    "VPN_SERVER_OPEN": "VPN-сервер роутера выключен",
 }
 
 
@@ -88,6 +93,11 @@ class Probes:
         from lanmap import routers
         return routers.collect(self.ctx.gateway) if self.ctx.gateway else None
 
+    def vpn_pc(self) -> dict:
+        """VPN этого ПК: службы, VPN Windows и параметр реестра (только чтение)."""
+        from lanmap.collectors import vpn_local
+        return vpn_local.collect()
+
     def igd(self, descriptions: list[dict]) -> dict:
         from lanmap.collectors import igd
         return igd.collect(self.ctx, descriptions)
@@ -109,6 +119,8 @@ def run(check_id: str, finding: dict, model: dict, snapshot: Path, ctx: ScanCont
         return _out("unknown", f"компьютер сейчас в другой сети ({ctx.network}), а срез — из {snap_net}")
     if check_id in FORWARD_CHECKS:
         return _forwards(check, finding, model, raw, probes, ctx)
+    if check_id in VPN_CHECKS:
+        return _vpn(check, finding, model, raw, probes, ctx)
 
     ips = [x for x in finding.get("ips") or [] if ctx.in_scope(x)]
     if not ips:
@@ -233,4 +245,52 @@ def _forwards(check, finding: dict, model: dict, raw: Path, probes: Probes, ctx:
     hit = next((h for h in hits if h["key"] == finding["key"] or ips & set(h.get("ips") or [])), None)
     if hit:
         return _out("present", hit["detail"])
+    return _out("gone", GONE[check.id])
+
+
+def _vpn(check, finding: dict, model: dict, raw: Path, probes: Probes, ctx: ScanContext) -> dict:
+    """VPN: находка про роутер — перечитать роутер; про этот ПК — перечитать туннели ПК. «Исчезла» — только если
+    нужный источник прочитан целиком (иначе unknown)."""
+    from lanmap import routers, vpn
+    on_router = bool(finding.get("router_based"))
+    mini = {"devices": model.get("devices") or [], "meta": {}, "router": model.get("router"), "vpn": model.get("vpn")}
+    if on_router:
+        gateway = next((d for d in mini["devices"] if d.get("is_gateway")), None)
+        want = ((gateway or {}).get("mac") or "").upper()
+        now = (probes.mac(ctx.gateway) or "").upper() if ctx.gateway else ""
+        if want and now and want != now:
+            return _out("unknown", "сейчас другой роутер, не тот, что в срезе")
+        try:
+            raw_router = probes.router()
+            if raw_router and raw_router.get("errors"):
+                return _out("unknown", "роутер ответил не на все запросы: " + ", ".join(sorted(raw_router["errors"])))
+            mini["router"] = routers.normalize(raw_router)
+        except Exception as exc:
+            return _out("unknown", f"роутер: {exc.__class__.__name__}")
+        if mini["router"] is None:
+            return _out("unknown", check.needs or "роутер не ответил")
+    else:
+        try:
+            pc = probes.vpn_pc()
+        except Exception as exc:
+            return _out("unknown", f"этот компьютер: {exc.__class__.__name__}")
+        mini["vpn"] = {"tunnels": [vpn.from_pc(t) for t in pc.get("tunnels") or []],
+                       "pc_errors": dict(pc.get("errors") or {})}
+    ok, hits = check.detect(security.Ctx(model=mini, raw=raw, tested=None))
+    if not ok:
+        return _out("unknown", check.needs or "нет нужных данных")
+    hit = next((h for h in hits if h["key"] == finding["key"]), None)
+    if hit:
+        return _out("present", hit["detail"])
+    # Источник мог не читаться (PPTP: роутер без вида pptp при живом ПК; L2TP: параметр реестра не прочитан)
+    if on_router:
+        kinds = ("pptp",) if check.id == "VPN_PPTP" else ("wireguard",)
+        known = security.vpn_router_known(mini, *kinds)
+    else:
+        known = security.vpn_pc_known(mini)
+        if check.id == "VPN_L2TP_NO_IPSEC":
+            l2tp = [t for t in mini["vpn"]["tunnels"] if t.get("kind") == "l2tp"]
+            known = known and not any(t.get("prohibit_ipsec") is None for t in l2tp)
+    if not known:
+        return _out("unknown", check.needs or "нет нужных данных")
     return _out("gone", GONE[check.id])

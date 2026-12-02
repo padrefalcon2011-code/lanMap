@@ -408,7 +408,8 @@ def from_pc(t: dict) -> dict:
             "confidence": t.get("confidence", "known"), "default_route": bool(t.get("default_route")),
             "server": s["server"], "handshake_s": s["handshake_s"], "handshake": s["handshake"],
             "rx": s["rx"] if peers else t.get("rx"), "tx": s["tx"] if peers else t.get("tx"),
-            "keepalive_s": None, "peers": len(peers), "peers_online": 0}
+            "keepalive_s": None, "peers": len(peers), "peers_online": 0,
+            "prohibit_ipsec": t.get("prohibit_ipsec")}
 
 
 def from_manual(m: dict) -> dict:
@@ -1044,6 +1045,42 @@ def status(host: str | None = None) -> dict:
     return engine.observe(gather(host, prober=prober))
 
 
+EXIT_OK, EXIT_DEGRADED, EXIT_DOWN, EXIT_UNKNOWN = 0, 1, 2, 3
+
+
+def exit_code(report: dict) -> int:
+    """Код выхода `vpn status` для внешнего мониторинга — по отслеживаемым (watch) туннелям:
+    есть down — 2, иначе degraded — 1, иначе unknown — 3, иначе 0 (up / idle / off; отслеживаемых нет — тоже 0)."""
+    states = {t.get("state") for t in (report or {}).get("tunnels") or [] if t.get("watch")}
+    if "down" in states:
+        return EXIT_DOWN
+    if "degraded" in states:
+        return EXIT_DEGRADED
+    if "unknown" in states:
+        return EXIT_UNKNOWN
+    return EXIT_OK
+
+
+def current_fields(tid: str, path: Path | None = None) -> dict:
+    """Что сейчас записано в data/vpn.json про туннель — в виде полей для set_tunnel (чтобы правка одного поля
+    не сбросила остальные). Нет записи — пусто (всё по умолчанию). Для ручного туннеля — ещё server."""
+    data = read_state(path or settings_path(), {})
+    if not isinstance(data, dict):
+        raise UserError("vpn.json: ожидается объект JSON")
+    if tid.startswith("manual:"):
+        item = next((m for m in _manual_list(data) if isinstance(m, dict) and m.get("id") == tid), None)
+        if item is None:
+            raise UserError("Такого ручного туннеля нет (список: python -m lanmap vpn list)")
+    else:
+        tunnels = data.get("tunnels") if isinstance(data.get("tunnels"), dict) else {}
+        item = tunnels.get(tid) or {}
+    keys = ("watch", "must_be_up", "notify", "sensitivity", "label", "target")
+    out = {k: item[k] for k in keys if item.get(k) is not None}
+    if isinstance(out.get("target"), str):
+        out["target"] = {"host": out["target"]}
+    return out
+
+
 # --- срез: raw/vpn.json по белому списку (Р5) --------------------------------------------------------------------
 
 def snapshot_raw(host: str | None = None) -> dict:
@@ -1056,7 +1093,7 @@ def snapshot_raw(host: str | None = None) -> dict:
 RAW_FIELDS = ("id", "where", "kind", "role", "label", "confidence", "enabled", "link", "uptime_s", "handshake",
               "handshake_s", "peers", "peers_online", "rx", "tx", "default_route", "missing", "watch", "must_be_up",
               "target_set", "result", "state", "cause", "diagnosis", "notes", "route", "carries_internet",
-              "notify", "src_label", "users")
+              "notify", "src_label", "users", "prohibit_ipsec")
 # поля под другим именем: в имени сырого поля не должно быть target/server (тест-сторож Р5 ловит адреса по имени)
 RAW_RENAMED = {"target_rtt_ms": "rtt_ms", "server_answers": "echo_ok"}
 

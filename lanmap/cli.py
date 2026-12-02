@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import webbrowser
@@ -485,12 +486,174 @@ def vpn_users_lines(t: dict) -> list[str]:
     return out
 
 
+def _yes_no(text: str) -> bool:
+    low = text.strip().lower()
+    if low in ("yes", "y", "да", "true", "1", "on"):
+        return True
+    if low in ("no", "n", "нет", "false", "0", "off"):
+        return False
+    raise UserError(f"Ожидалось yes или no, а не {text[:20]!r}")
+
+
+def _endpoint_arg(text: str, what: str) -> dict:
+    from lanmap import vpn
+    ep = vpn.split_endpoint(text)
+    if ep is None:
+        raise UserError(f"{what}: нужен адрес или адрес:порт")
+    return ep
+
+
+def _cfg_line(cfg: dict) -> str:
+    t = cfg.get("target")
+    target = "не задана"
+    if t:
+        target = t["host"] + (f":{t['port']}" if t.get("port") else " (ping)")
+    parts = [f"имя: {cfg.get('label') or '—'}", f"цель: {target}",
+             f"следить: {'да' if cfg.get('watch', True) else 'нет'}",
+             f"должен быть всегда: {'да' if cfg.get('must_be_up') else 'нет'}",
+             f"уведомлять: {'да' if cfg.get('notify', True) else 'нет'}",
+             f"чувствительность: {cfg.get('sensitivity', 'normal')}"]
+    return "\n".join("  " + p for p in parts)
+
+
+def _vt_mode() -> bool:
+    """Включает ANSI-последовательности в консоли Windows; True, если stdout — терминал с их поддержкой."""
+    if not sys.stdout.isatty():
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            k = ctypes.windll.kernel32
+            h = k.GetStdHandle(-11)
+            mode = ctypes.c_uint32()
+            if not k.GetConsoleMode(h, ctypes.byref(mode)):
+                return False
+            return bool(k.SetConsoleMode(h, mode.value | 0x0004))
+        except Exception:
+            return False
+    return True
+
+
+def vpn_history_lines(tid: str, days: int, journal=None, now: float | None = None) -> str:
+    """`vpn history`: доступность за период и последние события туннеля из журнала присмотра."""
+    import time
+    from lanmap import journal as journal_mod
+    from lanmap import vpn
+    from lanmap.report_vpn import _pct
+    now = time.time() if now is None else now
+    journal = journal or journal_mod.Journal(data_dir())
+    since = now - days * 86400
+    rows = [r for r in journal.stats(vpn.JOB, since, now) if r.get("subject") == tid]
+    events = [e for e in journal.read(since, now, job=vpn.JOB) if e.get("subject") == tid and e.get("text")]
+    if not rows and not events:
+        return "Присмотр за этим туннелем ещё не копил данных."
+    out = [f"Туннель {tid}, за {days} дн."]
+    day = [r for r in rows if r["hour"] >= journal_mod.hour_of(now - 86400)]
+    for name, part in (("за 24 ч", day), (f"за {days} дн.", rows)):
+        av = journal_mod.availability(part)
+        out.append(f"  работал {name}: {_pct(av['ratio'])}" if av["ratio"] is not None
+                   else f"  работал {name}: не наблюдали")
+    if events:
+        out.append("Последние события:")
+        for e in events[-10:][::-1]:
+            out.append(f"  {time.strftime('%d.%m %H:%M', time.localtime(e['at']))}  {e['text']}")
+    return "\n".join(out)
+
+
+def _vpn_watch(args) -> int:
+    """`vpn watch`: один живой движок, опрос раз в --every секунд (не меньше 10), Ctrl+C — выход."""
+    import time
+    from lanmap import ops, vpn
+    every = max(10, args.every)
+    prober = vpn.Prober()
+    engine = vpn.Engine(prober=prober, book=vpn.ServerBook(vpn.state_path()))
+    router = None
+    try:
+        net = ops.pick_network(allow_large=True)
+        gw = args.host or net.gateway
+        router = vpn.RouterSource(gw, net.mac) if gw else None
+    except UserError:
+        pass
+    tty = _vt_mode()
+    try:
+        while True:
+            try:
+                text = vpn_status_lines(engine.observe(vpn.gather(args.host, router=router, prober=prober)))
+            except UserError as exc:
+                text = f"Опрос не удался: {exc}"
+            except Exception as exc:
+                text = f"Опрос не удался ({type(exc).__name__})"
+            stamp = time.strftime("%H:%M:%S")
+            if tty:
+                print(f"\x1b[2J\x1b[HLanMap · VPN · {stamp} · раз в {every} с · Ctrl+C — выход\n{text}", flush=True)
+            else:
+                print(f"--- {stamp}\n{text}", flush=True)
+            time.sleep(every)
+    except KeyboardInterrupt:
+        return 0
+
+
 def cmd_vpn(args) -> int:
-    """VPN этого ПК и роутера: list — что есть, status — работает ли (только чтение и точечные проверки)."""
-    from lanmap import ops
-    if args.action == "status":
-        from lanmap import vpn
-        print(vpn_status_lines(vpn.status(args.host)))
+    """VPN: list — что есть, status / watch — работает ли, set / add / remove — настройки, history — история."""
+    from lanmap import ops, vpn
+    action = args.action
+    if action == "status":
+        try:
+            report = vpn.status(args.host)
+        except Exception as exc:
+            print(str(exc) if isinstance(exc, UserError) else f"Опрос VPN не удался ({type(exc).__name__})",
+                  file=sys.stderr)
+            return vpn.EXIT_UNKNOWN
+        code = vpn.exit_code(report)
+        if args.json:
+            data = vpn.raw(report)
+            # users — MAC и имена клиентов роутера: личное, во внешний мониторинг не отдаём
+            data["tunnels"] = [{k: v for k, v in t.items() if k != "users"} for t in data["tunnels"]]
+            print(json.dumps({**data, "exit": code}, ensure_ascii=False, indent=2))
+        else:
+            print(vpn_status_lines(report))
+        return code
+    if action == "watch":
+        return _vpn_watch(args)
+    if action == "set":
+        if not args.id:
+            raise UserError("Укажи id туннеля (смотри `vpn status --json`)")
+        if args.target is not None and args.no_target:
+            raise UserError("--target и --no-target вместе нельзя")
+        fields = vpn.current_fields(args.id)
+        if args.label is not None:
+            fields["label"] = args.label
+        if args.target is not None:
+            fields["target"] = _endpoint_arg(args.target, "Цель за VPN")
+        if args.no_target:
+            fields.pop("target", None)
+        for key in ("watch", "must_be_up", "notify"):
+            if getattr(args, key) is not None:
+                fields[key] = _yes_no(getattr(args, key))
+        if args.sensitivity is not None:
+            fields["sensitivity"] = args.sensitivity
+        print(f"Туннель {args.id} сохранён:\n" + _cfg_line(ops.vpn_set(args.id, fields)))
+        return 0
+    if action == "add":
+        if not args.name or not args.target:
+            raise UserError("Для add нужны --name и --target")
+        fields = {"label": args.name, "target": _endpoint_arg(args.target, "Цель за VPN")}
+        if args.server:
+            fields["server"] = _endpoint_arg(args.server, "Сервер VPN")
+        print(f"Добавлен ручной туннель {ops.vpn_add(fields)}. Проверить: python -m lanmap vpn status")
+        return 0
+    if action == "remove":
+        if not args.id or not args.id.startswith("manual:"):
+            raise UserError("Удалять можно только ручные туннели: remove manual:<n>")
+        ops.vpn_remove(args.id)
+        print(f"Туннель {args.id} удалён.")
+        return 0
+    if action == "history":
+        if not args.id:
+            raise UserError("Укажи id туннеля")
+        if not 1 <= args.days <= 31:
+            raise UserError("--days: от 1 до 31")
+        print(vpn_history_lines(args.id, args.days))
         return 0
     result = ops.vpn_list(args.host)
     print(pc_vpn_lines(result["pc"]))
@@ -706,9 +869,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seconds", type=int, default=60)
     p.set_defaults(func=cmd_link)
 
-    p = sub.add_parser("vpn", help="VPN этого ПК и роутера: list — какие туннели есть, status — работают ли и почему")
-    p.add_argument("action", choices=["list", "status"])
+    p = sub.add_parser("vpn", help="VPN: list, status [--json] (коды выхода 0–3), watch, set, add, remove, history")
+    p.add_argument("action", choices=["list", "status", "watch", "set", "add", "remove", "history"])
+    p.add_argument("id", nargs="?", help="set / remove / history: id туннеля (router:…, pc:…, manual:<n>)")
     p.add_argument("--host", help="адрес роутера (по умолчанию — шлюз)")
+    p.add_argument("--json", action="store_true", help="status: JSON без адресов и ключей, поле exit — код выхода")
+    p.add_argument("--every", type=int, default=30, help="watch: раз в сколько секунд (от 10, по умолчанию 30)")
+    p.add_argument("--days", type=int, default=7, help="history: за сколько дней (1–31)")
+    p.add_argument("--label", help="set: своё имя туннеля")
+    p.add_argument("--target", help="set / add: цель за VPN, хост или хост:порт")
+    p.add_argument("--no-target", action="store_true", help="set: убрать цель")
+    p.add_argument("--watch", metavar="yes|no", help="set: следить за туннелем")
+    p.add_argument("--must-be-up", dest="must_be_up", metavar="yes|no", help="set: должен работать всегда")
+    p.add_argument("--notify", metavar="yes|no", help="set: уведомлять о сбоях")
+    p.add_argument("--sensitivity", help="set: чувствительность (см. vpn.SENSITIVITY)")
+    p.add_argument("--name", help="add: имя нового ручного туннеля")
+    p.add_argument("--server", help="add: адрес сервера VPN (хост или хост:порт), по желанию")
     p.set_defaults(func=cmd_vpn)
 
     p = sub.add_parser("internet", help="есть ли интернет прямо сейчас: ping роутера и якорей из data/watch.json")

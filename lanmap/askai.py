@@ -209,7 +209,7 @@ class Advice:
 
     def _observation(self, f: dict) -> str:
         conf = sec_mod.CONFIDENCE_NAMES.get(f.get("confidence"), "не указана")
-        return f"{self._device(f['key'])}: {self.labels.clean(f.get('detail') or 'нет подробностей')} ({conf})"
+        return f"{self._device(f['key'])}: {self.labels.clean(f.get('ai_detail') or f.get('detail') or 'нет подробностей')} ({conf})"
 
     def finding(self, check: sec_mod.Check, f: dict) -> dict[str, str]:
         lines = [f"Находка {check.id}: {check.title}",
