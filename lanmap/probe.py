@@ -3,7 +3,9 @@
 Перебирать адреса и порты LanMap может только в локальных подсетях (сборщики среза). Всё, что выходит за них, —
 только через этот модуль и только поштучно:
   icmp(ip, reason)                — ICMP-эхо, время ответа; ответ засчитывается, только если ответил сам этот адрес;
+  echo(ip, reason, ttl=, df=, size=) — ICMP-эхо с опциями для инструментов (трассировка, MTU), подробный исход;
   tcp_connect(ip, port, reason)   — TCP-соединение и сразу закрытие, без единого байта данных;
+  udp_exchange(ip, port, payload, reason) — одна датаграмма DNS (53) или SNTP (123) и один ответ от того же адреса;
   resolve(name)                   — имя → адреса через системный резолвер, с тайм-аутом;
   route(ip)                       — куда Windows отправит пакет: интерфейс, «через шлюз» или «напрямую» (пакетов нет).
 
@@ -184,6 +186,148 @@ def icmp(ip: str, reason: str, timeout_ms: int = 1000, *, retry: bool = False, g
     return (echo or live.icmp_rtt)(key, timeout_ms)
 
 
+# --- ICMP с опциями (сетевые инструменты) -----------------------------------------------------
+
+ICMP_STATUS = {             # IP_STATUS из ipexport.h → коротко
+    0: "ok",                # IP_SUCCESS
+    11002: "unreachable",   # IP_DEST_NET_UNREACHABLE
+    11003: "unreachable",   # IP_DEST_HOST_UNREACHABLE
+    11004: "unreachable",   # IP_DEST_PROT_UNREACHABLE
+    11005: "unreachable",   # IP_DEST_PORT_UNREACHABLE
+    11009: "too_big",       # IP_PACKET_TOO_BIG — нужен меньший пакет (флаг DF)
+    11010: "timeout",       # IP_REQ_TIMED_OUT
+    11013: "ttl_expired",   # IP_TTL_EXPIRED_TRANSIT — ответил промежуточный узел (трассировка)
+    11014: "ttl_expired",   # IP_TTL_EXPIRED_REASSEM
+    11018: "unreachable",   # IP_BAD_DESTINATION
+}
+DF_FLAG = 0x02              # IP_FLAG_DF в IP_OPTION_INFORMATION.Flags
+MAX_PAYLOAD = 1472          # 1500 − 20 (IP) − 8 (ICMP)
+
+
+class _IpOptions(ctypes.Structure):  # IP_OPTION_INFORMATION
+    _fields_ = [("Ttl", ctypes.c_ubyte), ("Tos", ctypes.c_ubyte), ("Flags", ctypes.c_ubyte),
+                ("OptionsSize", ctypes.c_ubyte), ("OptionsData", ctypes.c_void_p)]
+
+
+class _EchoReply(ctypes.Structure):  # ICMP_ECHO_REPLY
+    _fields_ = [("Address", ctypes.c_ulong), ("Status", ctypes.c_ulong), ("RoundTripTime", ctypes.c_ulong),
+                ("DataSize", ctypes.c_ushort), ("Reserved", ctypes.c_ushort), ("Data", ctypes.c_void_p),
+                ("Options", _IpOptions)]
+
+
+_ICMP_LIB = None
+
+
+def _icmp_lib():
+    global _ICMP_LIB
+    if _ICMP_LIB is None:
+        lib = ctypes.WinDLL("iphlpapi", use_last_error=True)  # своя копия: общий windll не трогаем
+        v = ctypes.c_void_p
+        lib.IcmpCreateFile.restype = v
+        lib.IcmpCloseHandle.argtypes = [v]
+        lib.IcmpSendEcho2.restype = ctypes.c_ulong
+        lib.IcmpSendEcho2.argtypes = [v, v, v, v, ctypes.c_ulong, v, ctypes.c_ushort, v, v, ctypes.c_ulong,
+                                      ctypes.c_ulong]
+        _ICMP_LIB = lib
+    return _ICMP_LIB
+
+
+def _echo2(ip: str, timeout_ms: int, ttl: int | None, df: bool, size: int) -> dict:
+    """Одно эхо через IcmpSendEcho2 с опциями: {"status", "code", "rtt_ms", "from"}. Без сторожа — только из echo()."""
+    lib = _icmp_lib()
+    handle = lib.IcmpCreateFile()
+    if not handle or handle == ctypes.c_void_p(-1).value:
+        return {"status": "error", "code": None, "rtt_ms": None, "from": None}
+    try:
+        payload = (b"lanmap" * (size // 6 + 1))[:size]
+        opts = _IpOptions(Ttl=ttl or 128, Tos=0, Flags=DF_FLAG if df else 0, OptionsSize=0, OptionsData=None)
+        reply_size = ctypes.sizeof(_EchoReply) + max(size, 8) + 8 + 64
+        buf = ctypes.create_string_buffer(reply_size)
+        dest = int.from_bytes(socket.inet_aton(ip), "little")
+        data = ctypes.create_string_buffer(payload, max(size, 1))
+        got = lib.IcmpSendEcho2(handle, None, None, None, dest, data, size, ctypes.byref(opts), buf, reply_size,
+                                timeout_ms)
+        if not got:
+            code = ctypes.get_last_error()
+            return {"status": ICMP_STATUS.get(code, "timeout" if code == 11010 else "error"), "code": code,
+                    "rtt_ms": None, "from": None}
+        reply = _EchoReply.from_buffer(buf)
+        code = int(reply.Status)
+        frm = socket.inet_ntoa(int(reply.Address).to_bytes(4, "little"))
+        status = ICMP_STATUS.get(code, "error")
+        if status == "ok" and frm != ip:
+            status = "other"  # ответил не тот адрес — это не ответ цели
+        return {"status": status, "code": code, "rtt_ms": int(reply.RoundTripTime), "from": frm}
+    finally:
+        lib.IcmpCloseHandle(handle)
+
+
+def echo(ip: str, reason: str, timeout_ms: int = 1000, *, ttl: int | None = None, df: bool = False, size: int = 32,
+         guard: Guard | None = None, send=None) -> dict:
+    """ICMP-эхо с опциями для сетевых инструментов: TTL (трассировка), флаг DF и размер (MTU). Только IPv4.
+
+    → {"status", "code", "rtt_ms", "from"}. status: ok — ответила сама цель; ttl_expired — ответил промежуточный
+    узел (адрес в "from"); too_big — пакет больше пропускной способности пути с DF; unreachable — «узел или сеть
+    недоступны» (от кого — в "from"); timeout — тишина; other — эхо от другого адреса; error — не смогли отправить.
+    Ответы промежуточных узлов — не наши проверки: пакет адресован только цели, сторож пропускает её одну."""
+    guard = guard or GUARD
+    if parse_target(ip).version != 4:
+        raise Denied("ICMP пока только для IPv4")
+    if not 100 <= timeout_ms <= 5000:
+        raise Denied("Тайм-аут ICMP — от 100 до 5000 мс")
+    if ttl is not None and (isinstance(ttl, bool) or not isinstance(ttl, int) or not 1 <= ttl <= 64):
+        raise Denied("TTL — от 1 до 64")
+    if isinstance(size, bool) or not isinstance(size, int) or not 0 <= size <= MAX_PAYLOAD:
+        raise Denied(f"Размер пакета — от 0 до {MAX_PAYLOAD} байт")
+    key = guard.admit(ip, reason)
+    return (send or _echo2)(key, timeout_ms, ttl, bool(df), size)
+
+
+# --- UDP: один запрос — один ответ (DNS, SNTP) ------------------------------------------------
+
+UDP_PORTS = {53: "DNS", 123: "SNTP"}   # другие порты — отказ: это не сканер
+UDP_MAX_PAYLOAD = 512
+
+
+def udp_exchange(ip: str, port: int, payload: bytes, reason: str, timeout: float = 2.0, *,
+                 guard: Guard | None = None, sock_factory=socket.socket, accept=None) -> bytes | None:
+    """Одна датаграмма на адрес и один ответ от того же адреса и порта: DNS-запрос или SNTP.
+
+    accept(data) → bool — свой ли это ответ (номер запроса DNS); чужие датаграммы пропускаются до тайм-аута.
+    Ответа нет — None. Только порты из UDP_PORTS и запрос не длиннее UDP_MAX_PAYLOAD."""
+    guard = guard or GUARD
+    parse_port(port)
+    if port not in UDP_PORTS:
+        raise Denied("UDP — только DNS (53) и время (123)")
+    if not isinstance(payload, (bytes, bytearray)) or not 1 <= len(payload) <= UDP_MAX_PAYLOAD:
+        raise Denied(f"UDP-запрос — от 1 до {UDP_MAX_PAYLOAD} байт")
+    if not 0.1 <= timeout <= 10:
+        raise Denied("Тайм-аут UDP — от 0,1 до 10 с")
+    key = guard.admit(ip, reason, port=port)
+    family = socket.AF_INET6 if ":" in key else socket.AF_INET
+    sock = sock_factory(family, socket.SOCK_DGRAM)
+    deadline = time.monotonic() + timeout
+    try:
+        sock.settimeout(timeout)
+        sock.sendto(bytes(payload), (key, port))
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            sock.settimeout(left)
+            try:
+                data, addr = sock.recvfrom(4096)
+            except (socket.timeout, TimeoutError):
+                return None
+            except ConnectionResetError:  # Windows: ICMP «порт недоступен» приходит сбросом
+                return None
+            if str(ipaddress.ip_address(addr[0].split("%")[0])) == key and addr[1] == port and \
+                    (accept is None or accept(data)):
+                return data
+    finally:
+        sock.close()
+
+
 # --- TCP -------------------------------------------------------------------------------------
 
 def tcp_connect(ip: str, port: int, reason: str, timeout: float = 3.0, *, retry: bool = False,
@@ -252,6 +396,25 @@ def resolve(name: str, timeout: float = 3.0, resolver=socket.getaddrinfo) -> lis
     if not out:
         raise UserError("Имя не найдено")
     return out
+
+
+def reverse(ip: str, timeout: float = 2.0, lookup=socket.gethostbyaddr) -> str | None:
+    """Имя по адресу (обратный DNS) через системный резолвер, с тайм-аутом; нет имени — None.
+    Пакет уходит DNS-серверу этого ПК, а не самому адресу — сторож здесь не нужен (как у resolve)."""
+    key = str(parse_target(ip))
+    box: dict = {}
+
+    def work():
+        try:
+            box["name"] = lookup(key)[0]
+        except (OSError, UnicodeError):
+            box["name"] = None
+
+    worker = threading.Thread(target=work, name="lanmap-reverse", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    name = box.get("name")
+    return name if isinstance(name, str) and valid_hostname(name.rstrip(".")) else None
 
 
 # --- Маршрут ---------------------------------------------------------------------------------

@@ -752,6 +752,50 @@ def cmd_internet(args) -> int:
     return 0 if obs.internet == "ok" else 1
 
 
+TOOL_OPTS = ("count", "seconds", "size", "df", "port", "type", "probes", "hops", "continuous", "names", "internet")
+
+
+def cmd_tool(args) -> int:
+    """Сетевой инструмент: вывод одной строкой и подробности; --json — результат целиком. Ctrl+C — «Стоп»."""
+    import threading
+    from lanmap import nettools
+    opts = {k: getattr(args, k) for k in TOOL_OPTS if getattr(args, k) not in (None, False)}
+    stop = threading.Event()
+
+    def tick(p):
+        if not args.json and p.get("line"):
+            print("  " + p["line"], flush=True)
+
+    ctx = nettools.Context(on_progress=tick, stop=stop)
+    box: dict = {}
+
+    def work():
+        try:
+            box["result"] = nettools.run(args.name, args.target, opts, ctx)
+        except UserError as exc:
+            box["error"] = str(exc)
+        except Exception as exc:  # noqa: BLE001 — показать текстом, а не трассировкой из потока
+            box["error"] = f"Ошибка LanMap: {exc or exc.__class__.__name__}"
+
+    worker = threading.Thread(target=work, name="lanmap-tool", daemon=True)
+    worker.start()
+    while worker.is_alive():
+        try:
+            worker.join(0.2)
+        except KeyboardInterrupt:
+            stop.set()
+            if not args.json:
+                print("  Стоп — собираю то, что успели…", flush=True)
+    if "error" in box:
+        raise SystemExit(box["error"])
+    res = box["result"]
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+    else:
+        print("\n".join(nettools.text(res)))
+    return {"ok": 0, "warn": 1, "bad": 2}[res["level"]]
+
+
 def cmd_ai(args) -> int:
     from lanmap import ops
     try:
@@ -889,6 +933,26 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("internet", help="есть ли интернет прямо сейчас: ping роутера и якорей из data/watch.json")
     p.set_defaults(func=cmd_internet)
+
+    from lanmap.nettools import TOOLS
+    p = sub.add_parser("tool", help="сетевые инструменты: " + ", ".join(TOOLS) + " (коды выхода: 0 ok, 1 warn, 2 bad)",
+                       formatter_class=argparse.RawDescriptionHelpFormatter,
+                       description="\n".join(f"  {k:9} {v[2]}" for k, v in TOOLS.items()))
+    p.add_argument("name", choices=list(TOOLS))
+    p.add_argument("target", nargs="?", help="имя узла или IP (для ping, trace, port, mtu, dns; у time — по желанию)")
+    p.add_argument("--json", action="store_true", help="результат целиком в JSON")
+    p.add_argument("--count", type=int, help="ping: сколько пакетов (по умолчанию 10)")
+    p.add_argument("--seconds", type=int, help="ping / trace --continuous: сколько секунд (до 600)")
+    p.add_argument("--size", type=int, help="ping: размер данных в байтах (0–1472)")
+    p.add_argument("--df", action="store_true", help="ping: не фрагментировать")
+    p.add_argument("--port", type=int, help="port: номер порта 1–65535")
+    p.add_argument("--type", help="dns: A, AAAA, CNAME, MX, TXT, NS, SOA, PTR или all")
+    p.add_argument("--probes", type=int, help="trace: проб на шаг (1–3)")
+    p.add_argument("--hops", type=int, help="trace: сколько шагов (до 30)")
+    p.add_argument("--continuous", action="store_true", help="trace: непрерывно, потери на каждом шаге (как MTR)")
+    p.add_argument("--names", action="store_true", help="trace: имена шагов (обратный DNS)")
+    p.add_argument("--internet", action="store_true", help="conns: только соединения в интернет")
+    p.set_defaults(func=cmd_tool)
 
     p = sub.add_parser("ai", help="«Разобрать с ИИ»: промт для твоего ИИ и приём его ответа (в реестр и правила)")
     p.add_argument("action", choices=["prompt", "check", "apply"])
