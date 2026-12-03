@@ -88,7 +88,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_defaults_without_file(self):
         s = internet.load_settings(self.path)
-        self.assertEqual(s, {"enabled": True, "anchors": list(internet.DEFAULT_ANCHORS)})
+        self.assertEqual(s, {"enabled": True, "anchors": list(internet.DEFAULT_ANCHORS), "dns_name": internet.DNS_NAME})
         self.assertEqual(len(internet.DEFAULT_ANCHORS), 3)
 
     def test_defaults_are_valid_anchors(self):
@@ -97,7 +97,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_own_anchors_and_dedup(self):
         s = self.load({"internet": {"anchors": ["9.9.9.9", " 9.9.9.9", "1.0.0.1"], "enabled": False}})
-        self.assertEqual(s, {"enabled": False, "anchors": ["9.9.9.9", "1.0.0.1"]})
+        self.assertEqual(s, {"enabled": False, "anchors": ["9.9.9.9", "1.0.0.1"], "dns_name": internet.DNS_NAME})
 
     def test_rejects(self):
         bad = [

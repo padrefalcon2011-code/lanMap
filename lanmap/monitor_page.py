@@ -69,6 +69,9 @@ def _journal_card(event: dict, expanded: bool) -> str:
 CHECK_ICONS = {"up": "✅", "degraded": "⚠️", "down": "❌", "idle": "💤", "off": "⏸", "unknown": "❔"}
 INTERNET_WORDS = {"up": "есть", "degraded": "с перебоями", "down": "нет", "unknown": "нечем проверить"}
 GATEWAY_WORDS = {"up": "на связи", "degraded": "с перебоями", "down": "нет связи", "unknown": "нечем проверить"}
+WAN_WORDS = {"up": "видит провайдера", "degraded": "с перебоями", "down": "не видит провайдера",
+             "unknown": "нечем проверить"}
+DNS_WORDS = {"up": "отвечает", "degraded": "с перебоями", "down": "не отвечает", "unknown": "нечем проверить"}
 
 
 def _internet(check: dict | None, targets: list | None) -> str:
@@ -83,6 +86,11 @@ def _internet(check: dict | None, targets: list | None) -> str:
     pills = (f'<span class="pill {escape(inet)}">{CHECK_ICONS.get(inet, "❔")} 🌐 Интернет: {escape(inet_text)}</span>'
              f'<span class="pill {escape(gw)}">{CHECK_ICONS.get(gw, "❔")} 📶 Роутер: '
              f'{escape(GATEWAY_WORDS.get(gw, gw))}</span>')
+    wan, dns = check.get("wan", "unknown"), check.get("dns", "unknown")
+    wan_tip = f' title="{escape(check["wan_why"])}"' if wan == "unknown" and check.get("wan_why") else ""
+    pills += (f'<span class="pill {escape(wan)}"{wan_tip}>{CHECK_ICONS.get(wan, "❔")} 🏢 Провайдер: '
+              f'{escape(WAN_WORDS.get(wan, wan))}</span>'
+              f'<span class="pill {escape(dns)}">{CHECK_ICONS.get(dns, "❔")} 🔤 DNS: {escape(DNS_WORDS.get(dns, dns))}</span>')
     why = check.get("problem") or (check.get("cause") if inet != "up" else None)
     if check.get("at") is None and not check.get("problem"):
         why = "Ожидаю первый опрос"
@@ -92,6 +100,30 @@ def _internet(check: dict | None, targets: list | None) -> str:
         line += ('<p class="why">Снаружи проверяются (только ping, правило Р1): '
                  f'{escape(", ".join(outside))}. Якоря интернета — в data/watch.json.</p>')
     return line
+
+
+SEGMENT_ICONS = {"pc": "📶", "wan": "🏢", "upstream": "🌐", "dns": "🔤", "unknown": "🌐"}
+
+
+def _outages(log: dict | None) -> str:
+    """Журнал обрывов (C1): доступность за сутки и неделю, обрывы за неделю с участком, «Текст для провайдера»."""
+    if not log:
+        return ""
+    from lanmap import internet
+    day, week = log.get("day") or {}, log.get("week") or {}
+    avail = (f'<span class="pill">📈 сутки: {escape(internet.pct(day.get("ratio")))}</span>'
+             f'<span class="pill">📅 неделя: {escape(internet.pct(week.get("ratio")))}</span>')
+    rows = log.get("outages") or []
+    items = "".join(
+        f'<li class="{"open" if o["end"] is None else ""}"><span aria-hidden="true">{SEGMENT_ICONS.get(o["segment"], "🌐")}'
+        f'</span> {escape(internet.outage_line(o))}</li>' for o in rows[:30])
+    body = f'<ul class="outs">{items}</ul>' if items else '<p class="why">Обрывов за неделю не было.</p>'
+    tools = (f'<a href="/tools?tool=trace&amp;target={escape(log["anchor"])}">🧭 Путь до интернета</a>'
+             if log.get("anchor") else '<a href="/tools?tool=site">🌐 Почему не открывается сайт</a>')
+    return (f'<h2>Обрывы интернета</h2><p class="checks">{avail}</p>{body}'
+            f'<div class="bar"><button type="button" id="provider">📋 Текст для провайдера</button>{tools}'
+            f'<span id="provider-st" role="status"></span></div>'
+            f'<textarea id="provider-text" hidden readonly>{escape(log.get("provider") or "")}</textarea>')
 
 
 VPN_LEVEL = {"ok": "up", "warn": "degraded", "down": "down"}
@@ -108,7 +140,8 @@ def _vpn(check: dict | None) -> str:
             f'{escape(text)}</span></p>' + (f'<p class="why">{escape(why)}</p>' if why else ""))
 
 
-def render(state: dict, token: str, selected: int | str | None = None, journal_events: list | None = None) -> str:
+def render(state: dict, token: str, selected: int | str | None = None, journal_events: list | None = None,
+           outage_log: dict | None = None) -> str:
     old = [item for item in state["events"]]
     merged = sorted(old + list(journal_events or []), key=lambda item: item["at"])
     events = list(reversed(merged))
@@ -132,6 +165,7 @@ def render(state: dict, token: str, selected: int | str | None = None, journal_e
     button = "Продолжить" if state["paused"] else "Пауза"
     checks = _internet((state.get("checks") or {}).get("internet"), probe.GUARD.targets())
     checks += _vpn((state.get("checks") or {}).get("vpn"))
+    outs = _outages(outage_log)
     return f'''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Присмотр за сетью · LanMap</title><script>{PREFS_HEAD_JS}</script><style>{THEME_CSS}
@@ -149,12 +183,14 @@ dt{{font-weight:600}} dd{{margin:0 0 .4rem;overflow-wrap:anywhere;color:var(--mu
 .pill.up{{border-color:var(--good);background:var(--good-soft)}} .pill.down{{border-color:var(--crit);background:var(--crit-soft)}}
 .pill.degraded{{border-color:var(--warn);background:var(--warn-soft)}}
 .why{{color:var(--muted);margin:.25rem 0}}
+.outs{{list-style:none;padding:0;margin:.5rem 0;display:grid;gap:.3rem}} .outs li.open{{color:var(--crit);font-weight:600}}
+.bar a{{text-decoration:none}}
 </style></head><body>{ICONS}<div class="page"><nav><a href="/">Отчёт LanMap</a><span class="spacer"></span>{prefs_html()}</nav><h1>Присмотр за сетью</h1>
 <p>{escape(status)}</p>{checks}<div class="bar"><button type="button" id="toggle">{button}</button>
 <form id="settings"><label for="days">Сообщать о возвращении через</label>
 <input id="days" type="number" min="1" max="365" value="{state['return_days']}" required> дней
 <button>Сохранить</button></form></div><p id="message" role="status"></p>
-<h2>Журнал</h2>{notice}{cards}</div>
+{outs}<h2>Журнал</h2>{notice}{cards}</div>
 <script>{PREFS_JS}
 const message = document.getElementById('message');
 async function save(fields) {{
@@ -165,6 +201,12 @@ async function save(fields) {{
     location.reload();
   }} catch (error) {{ message.textContent = error.message || 'Не удалось сохранить настройку'; }}
 }}
+const prov = document.getElementById('provider');
+if (prov) prov.onclick = async () => {{
+  const st = document.getElementById('provider-st'), text = document.getElementById('provider-text').value;
+  try {{ await navigator.clipboard.writeText(text); st.textContent = 'Скопировано — вставь в письмо или чат провайдера'; }}
+  catch (e) {{ const t = document.getElementById('provider-text'); t.hidden = false; t.select(); st.textContent = 'Выдели и скопируй'; }}
+}};
 document.getElementById('toggle').onclick = () => save({{paused:{json.dumps(not state['paused'])}}});
 document.getElementById('settings').onsubmit = event => {{
   event.preventDefault();

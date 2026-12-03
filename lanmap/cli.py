@@ -739,8 +739,11 @@ def cmd_link(args) -> int:
 def cmd_internet(args) -> int:
     """Есть ли интернет прямо сейчас: шлюз и якоря из data/watch.json (один опрос, как у присмотра)."""
     from lanmap import internet
+    if getattr(args, "outages", False):   # журналу обрывов настройки не нужны
+        return _internet_outages(args)
     settings = internet.load_settings()
-    obs = internet.check_once(settings["anchors"])
+    wan = internet.WanSource()
+    obs = internet.check_once(settings["anchors"], wan=wan, dns_name=settings["dns_name"])
     words = {"ok": "✓", "fail": "✗", "unknown": "?"}
     gw = "отвечает" if obs.gateway == "ok" else ("молчит" if obs.gateway == "fail" else "нет сети")
     if obs.gateway == "ok" and obs.gateway_rtt is not None:
@@ -749,13 +752,40 @@ def cmd_internet(args) -> int:
     for a in obs.anchors:
         state = a["skipped"] or (f"{a['rtt_ms']} мс" if a["rtt_ms"] is not None else "нет ответа")
         print(f"    якорь {a['ip']}: {state}")
+    seen = {"ok": "видит провайдера", "fail": "не видит провайдера",
+            "unknown": "нечем проверить" + (f" ({wan.why})" if wan.why else "")}[obs.wan]
+    print(f"{words[obs.wan]} Роутер ↔ провайдер: {seen}")
     inet = {"ok": "есть", "fail": "нет", "unknown": "нечем проверить"}[obs.internet]
     print(f"{words[obs.internet]} Интернет: {inet}" + (f" — {obs.cause}" if obs.cause else ""))
+    dns = {"ok": "отвечает", "fail": "не отвечает", "unknown": "не проверялся"}[obs.dns]
+    print(f"{words[obs.dns]} DNS этого ПК: {dns}")
     if not settings["enabled"]:
         print("Присмотр за интернетом выключен в data/watch.json (internet.enabled)")
     return 0 if obs.internet == "ok" else 1
 
 
+
+
+def _internet_outages(args) -> int:
+    """Журнал обрывов за N дней и (--provider) текст для провайдера."""
+    from lanmap import internet
+    from lanmap.journal import Journal
+    days = 7 if args.days is None else args.days
+    if not 1 <= days <= 400:
+        raise SystemExit("--days: от 1 до 400")
+    journal = Journal()
+    if args.provider:
+        print(internet.provider_text(journal, days))
+        return 0
+    rows = internet.outages(journal, days)
+    if not rows:
+        print(f"Обрывов за {days} дн. не было (или присмотр не работал)")
+    for o in rows:
+        print("  " + internet.outage_line(o))
+    av = internet.availability(journal, days)
+    if av["ratio"] is not None:
+        print(f"Интернет был {internet.pct(av['ratio'])} времени наблюдения за {days} дн.")
+    return 0
 
 
 def cmd_tool(args) -> int:
@@ -952,6 +982,9 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_vpn)
 
     p = sub.add_parser("internet", help="есть ли интернет прямо сейчас: ping роутера и якорей из data/watch.json")
+    p.add_argument("--outages", action="store_true", help="журнал обрывов: когда, сколько и на каком участке")
+    p.add_argument("--days", type=int, help="за сколько дней (по умолчанию 7)")
+    p.add_argument("--provider", action="store_true", help="с --outages: текст для провайдера (без адресов сети)")
     p.set_defaults(func=cmd_internet)
 
     from lanmap.nettools import TOOLS

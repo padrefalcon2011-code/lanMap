@@ -555,7 +555,12 @@ class Handler(BaseHTTPRequestHandler):
                     journal_events = monitor.journal.read(limit=250)
                 except OSError:
                     journal_events = []
-                html = _with_presence(render(monitor.status(), self.state.token, event, journal_events),
+                try:
+                    from lanmap import internet
+                    log = internet.outage_log(monitor.journal, monitor) if internet.current(monitor) else None
+                except OSError:
+                    log = None
+                html = _with_presence(render(monitor.status(), self.state.token, event, journal_events, log),
                                       self.state.token)
                 return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
             return self._page()

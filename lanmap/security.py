@@ -51,6 +51,7 @@ EFFECTIVE_NAMES = {**STATUSES, "fixed_pending": "отмечена исправл
 # Находки с такими статусами не считаются «открытыми» (не попадают в счётчик и в красную зону).
 # fixed_verified — отмечена исправленной, и перепроверка это подтвердила (после среза)
 QUIET_STATUSES = {"accepted", "na", "fixed_verified"}
+REVIEW_DAYS = 90   # «оставляю» старше этого (на дату среза) — значок «пора пересмотреть» (B2)
 # Итоги перепроверки (поле checked в data/findings.json)
 RECHECK_NAMES = {"present": "на месте", "gone": "исчезла", "unknown": "нечем проверить"}
 # Порт живого устройства молчит (файрвол с DROP или сбой): столько перепроверок подряд с паузой не меньше
@@ -1013,12 +1014,33 @@ def _after(a: str | None, b: str | None) -> bool:
         return a > b
 
 
+def _review(updated: str | None, started: str) -> bool:
+    """Отметка «оставляю» старше REVIEW_DAYS на дату среза."""
+    if not updated or not started:
+        return False
+    try:
+        a, b = datetime.fromisoformat(started), datetime.fromisoformat(updated)
+        if (a.tzinfo is None) != (b.tzinfo is None):
+            a, b = a.replace(tzinfo=None), b.replace(tzinfo=None)
+        return (a - b).days >= REVIEW_DAYS
+    except ValueError:
+        return False
+
+
+def accepted(security: dict | None, max_priority: int = 2) -> list[dict]:
+    """Находки, оставленные владельцем осознанно, с приоритетом не ниже max_priority (П1, П2) — сводка их не прячет."""
+    return [f for f in (security or {}).get("findings") or []
+            if f["status"] == "accepted" and f["priority"] <= max_priority]
+
+
 def _effective(saved: dict | None, started: str) -> dict:
     """Статус находки с учётом отметки владельца и перепроверки. Исправленная, но снова видимая находка — регресс."""
     if not saved:
         return {"status": "open"}
     status = saved.get("status", "open")
     out = {"status": status, "updated": saved.get("updated"), "reason": saved.get("reason")}
+    if status == "accepted" and _review(saved.get("updated"), started):
+        out["review"] = True
     checked = saved.get("checked")
     # Итог перепроверки показываем, только пока он свежее среза: новый срез знает больше
     if checked and not _after(started, checked.get("at")):

@@ -100,6 +100,23 @@ def normalize(raw: dict | None) -> dict | None:
     return out
 
 
+def wan_poll(host: str):
+    """Для присмотра за интернетом (C1): (функция → {"internet", "gateway", "dns", "enabled"}, None)
+    или (None, почему нельзя). Флаги — True / False / None, без адресов."""
+    found = detect(host)
+    if not found:
+        return None, "для роутера нет модуля"
+    module = MODULES[found[0]]
+    if not hasattr(module, "wan_poll"):
+        return None, "модуль роутера не читает состояние интернета"
+    if not credentials.load(module.credential_target(host)):
+        return None, "вход в роутер не настроен"
+    try:
+        return module.wan_poll(host), None
+    except Exception as exc:
+        return None, f"роутер: {exc}"
+
+
 def vpn_poll(host: str):
     """Для присмотра за VPN: (функция опроса туннелей роутера в общем формате, None) или (None, почему нельзя)."""
     found = detect(host)

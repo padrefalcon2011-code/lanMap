@@ -457,7 +457,8 @@ background:var(--p);color:#fff;white-space:nowrap}
 .conf{font-size:.6875rem;padding:1px 7px;border-radius:999px;background:var(--chip);color:var(--muted);white-space:nowrap}
 .conf.likely{background:var(--warn-soft);color:var(--warn-text)}.conf.verify{border:1px dashed var(--faint)}
 .st{display:inline-flex;align-items:center;gap:4px;font-size:.75rem;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--chip)}
-.st.crit{background:var(--crit-soft);color:var(--crit)}.st.good{color:var(--good)}
+.st.crit{background:var(--crit-soft);color:var(--crit)}.st.warn{background:var(--warn-soft);color:var(--warn-text)}
+.score .kept{color:var(--warn-text);font-weight:600}.alert.kept .amore{color:var(--warn-text)}.st.good{color:var(--good)}
 .hgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin:8px 0}
 .hbox{background:var(--chip);border-radius:var(--radius-s);padding:8px 10px;font-size:.7812rem;line-height:1.45}
 .hbox b{display:flex;align-items:center;gap:6px;margin-bottom:3px;font-size:.75rem}

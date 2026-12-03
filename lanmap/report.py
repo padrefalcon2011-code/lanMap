@@ -720,9 +720,12 @@ def _checklist(model: dict) -> str:
         was = (f'<span class="cnt {"add" if up else "crit"}" title="С прошлого среза">'
                f'{icon("arrow" if up else "alert", "s")}было {diff["old"]}</span>')
     n = Counter(c["status"] for c in cl["criteria"])
+    kept = cl.get("accepted") or 0
+    kept_note = (f' <small class="kept" title="Выполнены только потому, что находки оставлены осознанно">'
+                 f'({kept} {_word(kept, ("оставлен", "оставлены", "оставлены"))})</small>' if kept else "")
     legend = "".join(f'<span class="est {CRIT_STATES[k][1]} sm" title="{e(CRIT_STATES[k][2])}">{icon(CRIT_STATES[k][0])}</span>'
                      f'<span class="muted">{n[k]}</span>' for k in ("ok", "fail", "owner", "unknown") if n[k])
-    head = (f'<summary><h2>{icon("check")}Порядок в сети</h2><span class="score"><b>{cl["score"]}</b> из {cl["total"]}</span>'
+    head = (f'<summary><h2>{icon("check")}Порядок в сети</h2><span class="score"><b>{cl["score"]}</b> из {cl["total"]}{kept_note}</span>'
             f'<span class="sbar" title="{cl["score"]} из {cl["total"]} критериев"><i style="width:{share}%"></i></span>'
             f'{was}<span class="counters">{legend}</span>{icon("chevron", "chev")}</summary>')
     rows = "".join(_crit_row(c, present, advice) for c in cl["criteria"])
@@ -763,7 +766,11 @@ def _status_chip(f: dict) -> str:
     via = STATUS_VIA.get(f.get("status_via") or "")
     if via:
         reason += f" (отметка найдена {via}: ключ устройства сменился)"
-    return f'<span class="st {cls}" title="{e(text + reason)}">{icon(ico, "s")}{e(text)}</span>'
+    chip = f'<span class="st {cls}" title="{e(text + reason)}">{icon(ico, "s")}{e(text)}</span>'
+    if f.get("review"):
+        chip += (f'<span class="st warn" title="Оставлено больше {sec_mod.REVIEW_DAYS} дней назад: проверь, '
+                 f'не пора ли исправить">{icon("refresh", "s")}пора пересмотреть</span>')
+    return chip
 
 
 STATUS_VIA = {"ip": "по адресу", "serial": "по серийному номеру", "mac": "по MAC"}
@@ -1090,6 +1097,21 @@ def _summary(model: dict) -> str:
                          f'<b>{e(sec_mod.BY_ID[f["id"]].title)}</b>'
                          f'<span class="amore">{e(dev["title"]) + " · " if dev else ""}всего {more}</span></span>'
                          f'{icon("arrow", "s")}</button>')
+        elif sec_mod.accepted(sec):
+            # B2: оставленные срочные и важные не прячем — жёлтая рамка, а не зелёная
+            kept = sec_mod.accepted(sec)
+            urgent = sum(1 for f in kept if f["priority"] == 1)
+            parts = [f"{urgent} {_word(urgent, ('срочная', 'срочные', 'срочных'))}" if urgent else "",
+                     f"{len(kept) - urgent} {_word(len(kept) - urgent, ('важная', 'важные', 'важных'))}"
+                     if len(kept) > urgent else ""]
+            review = sum(1 for f in kept if f.get("review"))
+            single = len(kept) == 1
+            more = " и ".join(p for p in parts if p) + (" оставлена тобой" if single else " оставлены тобой")
+            if review:
+                more += f" · пора пересмотреть: {review}"
+            cards.append(f'<button class="alert p3 kept" data-kpi="security"><span class="aico">{icon("eye")}</span>'
+                         f'<span class="atext"><b>Открытых находок нет</b><span class="amore">{e(more)}</span></span>'
+                         f'{icon("arrow", "s")}</button>')
         else:
             cards.append(f'<button class="alert ok" data-kpi="security"><span class="aico">{icon("check")}</span>'
                          f'<span class="atext"><b>Открытых находок нет</b><span class="amore">проверки — '
@@ -1109,8 +1131,10 @@ def _summary(model: dict) -> str:
         sub=f"ещё {len(devs) - alive} не отвечали" if len(devs) > alive else "")
     cl = model.get("checklist")
     if cl:
+        kept = cl.get("accepted") or 0
         kpi("order", icon("check"), f'{cl["score"]} <small>из {cl["total"]}</small>', "порядок в сети",
-            "good" if cl["score"] == cl["total"] else "")
+            "good" if cl["score"] == cl["total"] and not kept else "",
+            sub=f"{kept} {_word(kept, ('оставлен', 'оставлены', 'оставлены'))} тобой" if kept else "")
     vk = vpn_ui.kpi(model)
     if vk:
         cards.append(f'<button class="kpi {vk[0]}" data-kpi="vpn">{vk[1]}</button>')

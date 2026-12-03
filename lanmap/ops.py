@@ -91,6 +91,8 @@ def set_finding(check: str, target: str, status: str, reason: str | None = None)
         raise OpError(f"Нет такого статуса: {status}. Есть: {', '.join(security.STATUSES)}")
     _snap, model = latest()
     targets = _findings(model, check, target)
+    if status == "accepted" and not (reason or "").strip() and any(f.get("priority") == 1 for f in targets):
+        raise OpError("Срочную находку можно оставить только с причиной: напиши, почему оставляешь")
     for f in targets:
         security.set_status(check, f["key"], status, reason or None, ips=f.get("ips"), replace=f.get("status_uid"))
     return targets

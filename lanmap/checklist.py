@@ -110,9 +110,11 @@ def _by_findings(code: str, sec: dict | None) -> dict:
             g["priority"] = min(g["priority"], f["priority"])
     live = sum(g["open"] for g in groups.values())
     order = sorted(groups.values(), key=lambda g: (not g["open"], g["priority"]))
-    why = f"открытых находок: {live}" if live else ("оставлено осознанно: " + str(len(found)) if found else "находок нет")
+    kept = sum(1 for f in found if f["status"] == "accepted")
+    why = (f"открытых находок: {live}" if live else f"оставлено осознанно: {kept}" if kept
+           else f"находки закрыты: {len(found)}" if found else "находок нет")
     return _item(code, "fail" if live else "ok", why, len(found) - live if found else None, len(found) or None,
-                 findings=order, skipped=skipped)
+                 findings=order, skipped=skipped, accepted=kept if not live and kept else 0)
 
 
 def _e3(model: dict) -> dict:
@@ -169,7 +171,9 @@ def evaluate(model: dict, marks: dict | None = None) -> dict:
     items = [_e1(model), _by_findings("E2", sec), _e3(model), _by_findings("E4", sec), _by_findings("E5", sec),
              _owner("E6", marks), _by_findings("E7", sec), _owner("E8", marks), _e9(model)]
     return {"criteria": items, "score": sum(1 for i in items if i["status"] == "ok"), "total": len(items),
-            "unknown": sum(1 for i in items if i["status"] == "unknown")}
+            "unknown": sum(1 for i in items if i["status"] == "unknown"),
+            # выполнены только потому, что находки оставлены осознанно (B2: «9 из 9 (2 оставлены)»)
+            "accepted": sum(1 for i in items if i["status"] == "ok" and i.get("accepted"))}
 
 
 def compare(old: dict | None, new: dict | None) -> dict | None:

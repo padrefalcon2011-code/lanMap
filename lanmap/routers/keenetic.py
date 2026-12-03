@@ -47,6 +47,7 @@ READS = {
     "upnp_redirects": "show/upnp/redirect",
     "upnp_config": "upnp",
     "interfaces": "show/interface",
+    "internet": "show/internet/status",    # выход в интернет глазами роутера (C1): берём только флаги
 }
 
 
@@ -396,6 +397,33 @@ def _vpn(data: dict, errors: dict) -> tuple[list[dict], list[str]]:
             "amnezia": conf.get("amnezia") if conf else None, "listen_port": listen_port, "peers": peers,
         })
     return tunnels, list(VPN_KINDS)
+
+
+def wan_status(data) -> dict:
+    """show/internet/status → {"internet", "gateway" (виден ли шлюз провайдера), "dns", "enabled"}: только флаги
+    True / False / None, без адресов и имён интерфейсов."""
+    if not isinstance(data, dict):
+        raise KeeneticError("show/internet/status: неожиданный ответ")
+    flag = lambda v: v if isinstance(v, bool) else None  # noqa: E731
+    return {"internet": flag(data.get("internet")), "gateway": flag(data.get("gateway-accessible")),
+            "dns": flag(data.get("dns-accessible")), "enabled": flag(data.get("enabled"))}
+
+
+def wan_poll(host: str):
+    """Для присмотра за интернетом (C1): функция, которая читает show/internet/status и отдаёт wan_status.
+    Вход повторяется, только если роутер забыл сессию (401)."""
+    client = connect(host)
+
+    def poll() -> dict:
+        nonlocal client
+        try:
+            return wan_status(client.get(READS["internet"]))
+        except KeeneticError as exc:
+            if "HTTP 401" not in str(exc):
+                raise
+            client = connect(host)
+            return wan_status(client.get(READS["internet"]))
+    return poll
 
 
 def presence(host: str):
