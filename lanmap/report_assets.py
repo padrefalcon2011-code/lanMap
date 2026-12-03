@@ -520,6 +520,9 @@ height:24px;line-height:24px;font-size:.8125rem}.wrap{padding:12px}
 .sl.l svg.i{transform:rotate(-90deg)}.dbody{padding-left:14px}.tarr{display:none}.kpis{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}
 main.list .thead{grid-template-columns:auto 1fr auto;grid-template-areas:"icon main side" "marks marks marks"}}
 /* веб-интерфейс (python -m lanmap serve): кнопки вместо команд; в статическом отчёте скрыты */
+.tools-c{padding:12px 16px}.tools-c h3{margin:.9rem 0 .4rem;font-size:.9375rem}.tools-l{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}
+.tools-l li{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}.tools-l .tl-i{font-size:1.4rem;width:1.8rem;text-align:center}
+.tools-l b{min-width:12rem}.tools-l code{background:var(--chip);border-radius:6px;padding:.1rem .45rem;font-size:.8125rem}
 .live-only{display:none!important}.live .live-only{display:inline-flex!important}.live .static-only{display:none!important}
 .lv{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 .sbtn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:.8125rem;font-weight:600;padding:7px 11px;border-radius:var(--radius-s);

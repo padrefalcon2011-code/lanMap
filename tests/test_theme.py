@@ -19,7 +19,7 @@ def contrast(a: str, b: str) -> float:
 
 # текст / фон, на которых он реально стоит в отчёте, /monitor и окне «Настройка»
 TEXT_PAIRS = [
-    ("fg", "bg"), ("fg", "card"), ("fg", "chip"), ("fg", "accent-soft"), ("fg", "crit-soft"), ("fg", "warn-soft"),
+    ("fg", "bg"), ("fg", "card"), ("fg", "good-soft"), ("fg", "chip"), ("fg", "accent-soft"), ("fg", "crit-soft"), ("fg", "warn-soft"),
     ("muted", "bg"), ("muted", "card"), ("muted", "chip"),
     ("accent", "card"), ("accent", "bg"), ("accent", "accent-soft"), ("add", "add-soft"),
     ("good", "card"), ("good", "good-soft"), ("crit", "card"), ("crit", "crit-soft"),

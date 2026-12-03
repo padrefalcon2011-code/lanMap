@@ -25,7 +25,7 @@ NIN_KEYSELECT = 0x0401
 NIN_BALLOONUSERCLICK = 0x0405
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETFOCUS, NIM_SETVERSION = range(5)
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 16
-CMD_REPORT, CMD_JOURNAL, CMD_PAUSE, CMD_QUIT, CMD_AUTOSTART = range(1, 6)
+CMD_REPORT, CMD_JOURNAL, CMD_PAUSE, CMD_QUIT, CMD_AUTOSTART, CMD_TOOLS = range(1, 7)
 MF_CHECKED, MF_GRAYED = 0x8, 0x1
 ICON_PATH = Path(__file__).with_name("tray.ico")
 # значок по состоянию VPN (V4): обычный / жёлтый (перебои, нестабилен) / красный (не работает туннель с «уведомлять»)
@@ -187,6 +187,7 @@ class Tray:
             auto = self._autostart_state()
             _append(menu, 0, CMD_REPORT, "Открыть LanMap")
             _append(menu, 0, CMD_JOURNAL, "Журнал присмотра")
+            _append(menu, 0, CMD_TOOLS, "Инструменты")
             _append(menu, 0, CMD_PAUSE, "Продолжить присмотр" if paused else "Пауза")
             _append(menu, 0x800, 0, None)  # MF_SEPARATOR
             label = "Запускать вместе с Windows"
@@ -206,6 +207,8 @@ class Tray:
             _notify_icon(NIM_SETFOCUS, c.byref(self.icon))
         if choice in (CMD_REPORT, CMD_JOURNAL):
             self._open(journal=choice == CMD_JOURNAL)
+        elif choice == CMD_TOOLS:
+            webbrowser.open(server.url_for(self.httpd, "/tools"))
         elif choice == CMD_PAUSE:
             try:
                 self.watcher.settings({"paused": not paused})

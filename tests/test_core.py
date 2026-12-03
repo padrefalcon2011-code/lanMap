@@ -883,8 +883,9 @@ class ChangesTest(unittest.TestCase):
         for html, want in ((page, ["overview", "network", "security", "changes", "doors"]),
                            (render(bare), ["overview", "network"])):
             secs = re.findall(r'<section class="sec[^"]*" data-sec="(\w+)"', html)
-            self.assertEqual(secs, want)
+            self.assertEqual(secs, want + ["tools"])   # «Инструменты» — только в файле (static-only)
             self.assertEqual(re.findall(r'class="nav" href="#(\w+)" data-go="\1"', html), want)
+            self.assertIn('class="nav static-only" href="#tools"', html)
             self.assertEqual(html.count('<section class="sec on"'), 1)
             self.assertIn("<!-- nav-journal -->", html)
         # панели живут в своих разделах: ссылки #sec-… и data-kpi находят их по id

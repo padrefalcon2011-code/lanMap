@@ -369,6 +369,19 @@ def _candidates(t: dict, model: dict) -> list[dict]:
     return [{"host": f"{head}.1", "why": "первый адрес в подсети туннеля — часто это сервер VPN"}]
 
 
+def _tools_link(t: dict) -> str:
+    """Ссылка на страницу «Инструменты» (T5): путь до цели за VPN, а без цели — до сервера. Только в веб-интерфейсе."""
+    from urllib.parse import urlencode
+    cfg = t["cfg"]
+    host = (cfg.get("target") or {}).get("host") or (cfg.get("server") or {}).get("host")
+    if not host:
+        return ""
+    what = "цели за VPN" if (cfg.get("target") or {}).get("host") else "сервера VPN"
+    href = "/tools?" + urlencode({"tool": "trace", "target": host})
+    return (f'<a class="sbtn live-only" href="{R.e(href)}" title="Путь до {what} по шагам: где теряется связь">'
+            f'{R.icon("wrench", "s")}<span>Путь</span></a>')
+
+
 def _dialog_data(t: dict, model: dict) -> dict:
     cfg = t["cfg"]
     target = cfg.get("target") or {}
@@ -463,7 +476,7 @@ def card(t: dict, model: dict, compact: bool = False) -> str:
     if not compact:
         acts = (f'<button type="button" class="sbtn live-only" data-vpncheck="{R.e(t["id"])}" '
                 f'title="Проверить все туннели сейчас">{R.icon("refresh", "s")}<span>Проверить</span></button>'
-                + acts + R._advice_button(advice(t, model)))
+                + acts + _tools_link(t) + R._advice_button(advice(t, model)))
     body = ""
     if not compact:
         traffic = ""

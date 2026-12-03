@@ -160,7 +160,82 @@ class Job:
         except ops.OpError as exc:
             out = {"error": str(exc)}
         except BaseException as exc:  # показать в интерфейсе, а не уронить поток молча
-            out = {"error": f"Ошибка LanMap: {exc or exc.__class__.__name__}"}
+            out = {"error": f"Ошибка LanMap: {str(exc) or exc.__class__.__name__}"}
+        with self.lock:
+            self.data.update(out, running=False)
+
+
+class ToolRun:
+    """Запуск сетевого инструмента со страницы «Инструменты» (T5): ход строками, «Стоп», итог. Один за раз.
+
+    Ввод проверяется до запуска (nettools.prepare) — ошибка сразу 400; действие, которому нужно подтверждение
+    (renew), заканчивается полем confirm с пояснением: страница спрашивает и запускает снова с opts.confirm.
+    Результат живёт только в памяти (Р6)."""
+    LINES = 200
+
+    def __init__(self, runner=None):
+        self.lock = threading.Lock()
+        self.stop: threading.Event | None = None
+        self.seq = 0
+        self.data: dict = {"running": False, "n": 0}
+        self.runner = runner      # подмена nettools.run в тестах
+
+    def status(self) -> dict:
+        with self.lock:
+            out = dict(self.data)
+            out["lines"] = list(out.get("lines") or [])
+            return out
+
+    def start(self, name: str, target, opts) -> bool:
+        from lanmap import nettools
+        target, opts = nettools.prepare(name, target, opts)   # UserError — сразу, не из фона
+        with self.lock:
+            if self.data.get("running"):
+                return False
+            self.seq += 1
+            self.stop = threading.Event()
+            self.data = {"running": True, "n": self.seq, "tool": name, "target": target, "lines": [],
+                         "progress": None, "result": None, "text": None, "error": None, "confirm": None,
+                         "started": time.time()}
+            stop = self.stop
+        threading.Thread(target=self._run, args=(name, target, opts, stop), daemon=True, name="lanmap-tool").start()
+        return True
+
+    def cancel(self) -> bool:
+        with self.lock:
+            if not self.data.get("running") or self.stop is None:
+                return False
+            self.stop.set()
+            return True
+
+    def _tick(self, p: dict) -> None:
+        with self.lock:
+            line = p.get("line")
+            if line:
+                lines = self.data.setdefault("lines", [])
+                lines.append(str(line)[:300])
+                del lines[:-self.LINES]
+            self.data["progress"] = {k: v for k, v in p.items() if k != "line" and isinstance(v, (int, float, str))}
+
+    def _run(self, name, target, opts, stop) -> None:
+        from lanmap import nettools
+        out: dict = {}
+        try:
+            ctx = nettools.Context(on_progress=self._tick, stop=stop)
+            res = (self.runner or nettools.run)(name, target, opts, ctx)
+            res = json.loads(json.dumps(res, ensure_ascii=False, default=str))   # байты и множества — строкой
+            lines = nettools.text(res)
+            from lanmap.nettools import aiprompt
+            from lanmap.tools_page import title
+            out = {"result": res, "text": lines,
+                   "ai": {"plain": aiprompt.prompt(res, lines, title(name)),
+                          "names": aiprompt.prompt(res, lines, title(name), names=True)}}
+        except nettools.NeedConfirm as exc:
+            out = {"confirm": str(exc)}
+        except ops.OpError as exc:
+            out = {"error": str(exc)}
+        except BaseException as exc:  # показать на странице, а не уронить поток молча
+            out = {"error": f"Ошибка LanMap: {str(exc) or exc.__class__.__name__}"}
         with self.lock:
             self.data.update(out, running=False)
 
@@ -253,6 +328,7 @@ class State:
         self.scan = {"running": False, "stages": [], "error": None, "snapshot": None}
         self.stopping = False
         self.jobs = {"oui": Job(), "probe": Job(), "link": Job(), "vpn": Job()}
+        self.tool = ToolRun()
         self.presence = Presence()
 
     def scan_status(self) -> dict:
@@ -447,7 +523,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._text(403, "Неверный адрес. Открой ссылку, которую напечатал python -m lanmap serve.")
         url = urlsplit(self.path)
         monitor = self.state.monitor
-        if url.path == "/" or (url.path == "/monitor" and monitor is not None):
+        if url.path in ("/", "/tools") or (url.path == "/monitor" and monitor is not None):
             query = parse_qs(url.query)
             given = query.get("t", [""])[0]
             event = query.get("e", [""])[0] if url.path == "/monitor" else ""
@@ -460,9 +536,19 @@ class Handler(BaseHTTPRequestHandler):
                     return self._text(403, "Ссылка устарела: открой новую из окна python -m lanmap serve.")
                 cookie = f"{self._cookie_name()}={self.state.token}; Path=/; HttpOnly; SameSite=Strict"
                 location = url.path + (f"?e={event}" if event is not None else "")
+                if url.path == "/tools":   # инструмент и адрес из ссылки плитки — без токена
+                    keep = [(k, query[k][0][:300]) for k in ("tool", "target") if query.get(k)]
+                    location = "/tools" + ("?" + urlencode(keep) if keep else "")
                 return self._send(303, b"", "text/plain", {"Location": location, "Set-Cookie": cookie})
             if not self._cookie_ok():
                 return self._text(403, "Нет доступа. Открой ссылку, которую напечатал python -m lanmap serve.")
+            if url.path == "/tools":
+                from lanmap.tools_page import render as render_tools
+                query = parse_qs(url.query)
+                html = _with_presence(render_tools(self.state.token, query.get("tool", [""])[0],
+                                                   query.get("target", [""])[0], journal=monitor is not None),
+                                      self.state.token)
+                return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
             if url.path == "/monitor":
                 from lanmap.monitor_page import render
                 try:
@@ -499,6 +585,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, self.state.jobs["link"].status())
             if url.path == "/api/vpn/check":
                 return self._json(200, self.state.jobs["vpn"].status())
+            if url.path == "/api/tool":
+                return self._json(200, self.state.tool.status())
             if url.path == "/api/vpn/state":  # живое обновление карточек: только память присмотра, сеть не трогает
                 try:
                     return self._json(200, ops.vpn_state(self.state.monitor))
@@ -519,6 +607,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             from lanmap.report import empty_page
             html = empty_page()
+        if "<!-- nav-journal -->" in html:   # «Инструменты» — пункт боковой панели, только в веб-интерфейсе
+            tools = ('<a class="nav" id="nav-tools" href="/tools" title="Сетевые инструменты" aria-label="Инструменты">'
+                     '<svg class="i" aria-hidden="true"><use href="#i-wrench"/></svg><span>Инструменты</span></a>')
+            html = html.replace("<!-- nav-journal -->", tools + "<!-- nav-journal -->", 1)
         if os.name == "nt" and "<!-- tray-controls -->" in html:
             from lanmap.report_assets import TRAY_JS
             tray_controls = '<button class="iconbtn" id="tray" type="button">Свернуть в трей</button>'
@@ -642,6 +734,20 @@ class Handler(BaseHTTPRequestHandler):
             if started:
                 job.update(ip=ip)
             return self._json(202 if started else 409, job.status())
+        if route == "/api/tool":  # сетевой инструмент (T5): проверка ввода сразу, работа — в фоне
+            name = body.get("name")
+            from lanmap.nettools import TOOLS
+            if not isinstance(name, str) or name not in TOOLS:
+                return self._json(400, {"error": "Нет такого инструмента"})
+            try:
+                started = self.state.tool.start(name, body.get("target"), body.get("opts"))
+            except ops.OpError as exc:
+                return self._json(400, {"error": str(exc)})
+            if not started:
+                return self._json(409, {"error": "Уже работает другой инструмент — дождись или нажми «Стоп»"})
+            return self._json(202, self.state.tool.status())
+        if route == "/api/tool/stop":
+            return self._json(200, {"ok": self.state.tool.cancel()})
         if route == "/api/vpn/check":  # один проход движка VPN: чтение роутера и ПК, пробы целей через сторож Р1
             if self.state.scan_status()["running"]:
                 return self._json(409, {"error": "Идёт срез — VPN проверится в нём же"})

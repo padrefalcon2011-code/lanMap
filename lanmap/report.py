@@ -12,6 +12,7 @@ import json
 import ssl
 from collections import Counter
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
 from lanmap import aiparse as aiparse_mod
 from lanmap import askai as askai_mod
@@ -275,6 +276,10 @@ def _detail(dev: dict, found: list[dict] | None = None) -> str:
     if target and not dev.get("is_local") and dev.get("alive"):
         acts.append(f'<button class="act live-only" data-link="{e(target)}" title="Минуту пинговать устройство и роутер: '
                     f'где теряется связь">{icon("wifi3", "s")}<span class="lbl">Тест связи</span></button>')
+    if target and not dev.get("is_local"):
+        acts.append(f'<a class="act live-only" href="/tools?{e(urlencode({"tool": "ping", "target": target}))}" '
+                    f'title="Сетевые инструменты для этого адреса: ping, путь, порт, DNS">{icon("wrench", "s")}'
+                    f'<span class="lbl">Инструменты</span></a>')
     acts.append(f'<button class="act" data-share="{live(share_mod.payload(dev))}" title="Обезличенный рассказ об устройстве '
                 f'для заявки на GitHub: так LanMap научится его узнавать">{icon("question", "s")}'
                 f'<span class="lbl">Помочь опознать</span></button>')
@@ -1137,6 +1142,29 @@ def _legend() -> str:
             f'{icon("chevron", "chev")}</summary><div class="panel-body legend">{cells}</div></details>')
 
 
+TOOL_EXAMPLES = {"ping": "example.com", "trace": "example.com", "port": "example.com --port 443", "mtu": "example.com",
+                 "site": "example.com", "dns": "example.com"}
+
+
+def _tools() -> str:
+    """Раздел «Инструменты» для файла отчёта (без сервера): команды для копирования. В веб-интерфейсе — кнопками."""
+    from lanmap.nettools import TOOLS
+    from lanmap.tools_page import GROUPS
+    groups = []
+    for group, items in GROUPS:
+        rows = []
+        for name, emoji, title, _hint in items:
+            if name not in TOOLS:
+                continue
+            cmd = f"python -m lanmap tool {name}" + (f" {TOOL_EXAMPLES[name]}" if name in TOOL_EXAMPLES else "")
+            rows.append(f'<li><span class="tl-i" aria-hidden="true">{emoji}</span><b>{e(title)}</b>'
+                        f'<code>{e(cmd)}</code><button class="act" data-copy="{e(cmd)}" title="Скопировать команду">'
+                        f'{icon("copy", "s")}</button></li>')
+        groups.append(f'<h3>{e(group)}</h3><ul class="tools-l">{"".join(rows)}</ul>')
+    return (f'<div class="panel tools-c"><p class="note">{icon("info", "s")}Кнопками — в веб-интерфейсе '
+            f'(<code>python -m lanmap serve</code>). Здесь — команды для командной строки.</p>{"".join(groups)}</div>')
+
+
 def _nav_badge(n: int, cls: str) -> str:
     return f'<em class="nb {cls}">{n}</em>' if n else ""
 
@@ -1227,11 +1255,13 @@ def render(model: dict) -> str:
             secs.append((key, ico, title, body, badge))
     if vpn_sec:  # отслеживаемых туннелей нет — раздел в конце
         secs.append(vpn_sec)
+    secs.append(("tools", "wrench", "Инструменты", _tools(), ""))   # только в файле: в веб-интерфейсе — страница /tools
+    static = {"tools"}
     nav = "".join(
-        f'<a class="nav" href="#{k}" data-go="{k}" data-title="{e(t)}" aria-label="{e(t)}" title="{e(t)}">'
-        f'{icon(ico)}<span>{e(t)}</span>{badge}</a>' for k, ico, t, _, badge in secs)
-    body = "".join(f'<section class="sec{" on" if i == 0 else ""}" data-sec="{k}" aria-label="{e(t)}">{html_}</section>'
-                   for i, (k, _, t, html_, _) in enumerate(secs))
+        f'<a class="nav{" static-only" if k in static else ""}" href="#{k}" data-go="{k}" data-title="{e(t)}" '
+        f'aria-label="{e(t)}" title="{e(t)}">{icon(ico)}<span>{e(t)}</span>{badge}</a>' for k, ico, t, _, badge in secs)
+    body = "".join(f'<section class="sec{" on" if i == 0 else ""}{" static-only" if k in static else ""}" data-sec="{k}" '
+                   f'aria-label="{e(t)}">{html_}</section>' for i, (k, _, t, html_, _) in enumerate(secs))
 
     return f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
