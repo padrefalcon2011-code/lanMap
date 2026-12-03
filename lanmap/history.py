@@ -35,7 +35,26 @@ def _older(snapshot: Path, limit: int) -> list[Path]:
     return out[::-1]
 
 
-def observe(snapshot: Path, devices: list[dict], limit: int = HISTORY_LIMIT) -> dict:
+def _aliased(old: list[dict], aliases: dict[str, str]) -> list[dict]:
+    """Старые устройства под ключами склейки (B4): вторичный MAC → основной; из нескольких — отвечавшее."""
+    if not aliases:
+        return old
+    out: dict[str, dict] = {}
+    rest = []
+    for d in old:
+        main = aliases.get(d.get("mac") or "") or aliases.get(d.get("key") or "")
+        if not main:
+            rest.append(d)
+            continue
+        d = {**d, "key": main, "mac": main}
+        if main not in out or (d.get("alive") and not out[main].get("alive")):
+            out[main] = d
+    keys = {d.get("key") for d in rest}
+    return rest + [d for k, d in out.items() if k not in keys]
+
+
+def observe(snapshot: Path, devices: list[dict], limit: int = HISTORY_LIMIT,
+            aliases: dict[str, str] | None = None) -> dict:
     """→ {"snapshots": [дата срезов, старые → новые, последний — этот], "by_key": {ключ: {...}}}.
 
     У устройства: marks — по срезу «1» в сети, «0» известно, но не в сети, «·» не было; first — дата первого
@@ -52,6 +71,7 @@ def observe(snapshot: Path, devices: list[dict], limit: int = HISTORY_LIMIT) -> 
             old = (read_json(p / "devices.json", {}) or {}).get("devices") or []
         except ValueError:
             old = []
+        old = _aliased(old, aliases or {})
         pairs, _gone, _new = changes.match(old, devices)
         here = {new["key"]: old_dev for old_dev, new in pairs}
         for d in devices:
@@ -72,3 +92,72 @@ def observe(snapshot: Path, devices: list[dict], limit: int = HISTORY_LIMIT) -> 
                          "last_alive": started[alive[-1]] if alive else None,
                          "alive_old": alive_old[d["key"]], "ports": ports[d["key"]]}
     return {"snapshots": started, "by_key": out}
+
+
+# --- когда видели в последний раз (B4: «давно не видели») -----------------------------------------------
+
+def monitor_seen(path: Path | None = None) -> dict[str, float]:
+    """Последнее появление по присмотру (data/monitor.json, раз в две минуты): ключ → время (epoch), по всем сетям."""
+    from lanmap.util import data_dir, read_state
+    try:
+        state = read_state(path or data_dir() / "monitor.json", {}) or {}
+    except ValueError:
+        return {}
+    out: dict[str, float] = {}
+    for known in (state.get("networks") or {}).values():
+        for key, entry in (known or {}).items():
+            t = (entry or {}).get("seen")
+            if isinstance(t, (int, float)) and t > out.get(key, 0):
+                out[key] = float(t)
+    return out
+
+
+def last_seen(dev: dict, seen: dict[str, float], started: str | None = None) -> str | None:
+    """Дата последнего раза в сети (ГГГГ-ММ-ДД): по срезам, присмотру или роутеру (last_seen_s_ago на момент
+    среза) — что позже."""
+    import datetime as dt
+    dates = []
+    ago = (dev.get("router") or {}).get("last_seen_s_ago")
+    if isinstance(ago, (int, float)) and ago >= 0 and started:
+        try:
+            dates.append((dt.datetime.fromisoformat(started[:19]) - dt.timedelta(seconds=ago)).strftime("%Y-%m-%d"))
+        except ValueError:
+            pass
+    if (dev.get("history") or {}).get("last_alive"):
+        dates.append(dev["history"]["last_alive"][:10])
+    t = seen.get(dev.get("key") or "") or seen.get(dev.get("mac") or "")
+    if t:
+        dates.append(dt.datetime.fromtimestamp(t).strftime("%Y-%m-%d"))
+    return max(dates) if dates else None
+
+
+def remember(devices: list[dict], day: str, path: Path | None = None, write: bool = True) -> dict[str, dict]:
+    """Книга «впервые / последний раз в сети» (data/seen.json) — дольше окна календаря: «давно не видели»
+    (B4) нужно и через 60 дней ежедневных срезов. Даты только расширяются (min / max), поэтому пересборка
+    старого среза ничего не портит. → {ключ: {"first", "alive"}} для устройств модели."""
+    from lanmap.util import data_dir, read_state, write_json
+    path = path or data_dir() / "seen.json"
+    try:
+        book = read_state(path, {}) or {}
+    except ValueError:
+        return {}
+    known = book.setdefault("devices", {}) if isinstance(book, dict) else {}
+    if not isinstance(known, dict) or not day:
+        return {}
+    changed = False
+    for d in devices:
+        key = d.get("key")
+        if not key:
+            continue
+        e = known.setdefault(key, {})
+        first = min(x for x in (e.get("first"), ((d.get("history") or {}).get("first") or "")[:10] or None, day) if x)
+        alive = max((x for x in (e.get("alive"), d.get("last_seen"), day if d.get("alive") else None) if x),
+                    default=None)
+        new = {"first": first, **({"alive": alive} if alive else {})}
+        if new != e:
+            known[key] = new
+            changed = True
+    if changed and write:
+        book["version"] = 1
+        write_json(path, book)
+    return {d["key"]: known[d["key"]] for d in devices if d.get("key") in known}

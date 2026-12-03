@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from lanmap import netinfo, registry
-from lanmap.util import UserError, norm_mac, read_json, read_state
+from lanmap.util import UserError, norm_mac, now_iso, read_json, read_state
 
 # Понятная человеку ошибка действия: командная строка печатает её, сервер отдаёт кодом 400.
 # Это util.UserError: под ту же обработку попадает и util.BadJSON (испорченный файл в data/).
@@ -648,3 +648,77 @@ def schedule_view(settings: dict | None = None, task=None) -> dict:
 def schedule_set(changes: dict, task=None) -> dict:
     from lanmap import schedule
     return schedule_view(schedule.save(changes), task)
+
+
+# --- чистый список устройств (B4) ------------------------------------------------------------------
+
+def forget(key: str, hidden: bool = True) -> dict:
+    """«Забыть»: спрятать устройство из «Не в сети» (обратимо — hidden=False). Отметка в реестре; если устройство
+    снова в сети, оно видно как обычно."""
+    if not isinstance(key, str) or not key or len(key) > 80:
+        raise OpError("Нужен ключ устройства")
+    data = registry.load()
+    entry = registry.entry_for(data, key)
+    if hidden:
+        entry = entry if entry is not None else data["devices"].setdefault(key, {})
+        entry["hidden"] = True
+        entry["hidden_at"] = now_iso()
+    elif entry is not None:
+        entry.pop("hidden", None)
+        entry.pop("hidden_at", None)
+    registry.save(data)
+    return {"key": key, "hidden": hidden}
+
+
+def _main_key(data: dict, mac: str) -> str:
+    return registry.aliases(data).get(mac, mac)
+
+
+def merge(key: str, others: list) -> dict:
+    """«Склеить»: другие MAC — это то же устройство (телефон сменил случайный MAC, ноутбук с двумя адаптерами).
+    Вторичный MAC, у которого были свои склейки, отдаёт их основному: цепочек не бывает."""
+    main = norm_mac(key.partition("#")[0]) if isinstance(key, str) else None
+    if not main or "#" in key:
+        raise OpError("Склеить можно устройство с MAC-адресом (у MAC-двойников — нельзя)")
+    if not isinstance(others, list) or not others or len(others) > 50:
+        raise OpError("Нужен список MAC для склейки")
+    data = registry.load()
+    main = _main_key(data, main)
+    extra = []
+    for x in others:
+        m = norm_mac(x) if isinstance(x, str) else None
+        if not m:
+            raise OpError(f"Не MAC-адрес: {str(x)[:40]!r}")
+        if m != main and m not in extra:
+            extra.append(m)
+    if not extra:
+        raise OpError("Нечего склеивать: это тот же MAC")
+    entry = data["devices"].setdefault(main, {})
+    merged = set(entry.get("also_macs", []))
+    for m in extra:
+        merged.add(m)
+        other = data["devices"].get(m)
+        if other and other.get("also_macs"):   # был основным — его склейки переходят сюда
+            merged |= {norm_mac(a) for a in other.pop("also_macs") if norm_mac(a)}
+        for k, e in data["devices"].items():   # был вторичным у другого устройства — забираем
+            if k != main and m in (e.get("also_macs") or []):
+                e["also_macs"] = [a for a in e["also_macs"] if a != m]
+    merged.discard(main)
+    entry["also_macs"] = sorted(merged)
+    registry.save(data)
+    return {"key": main, "also_macs": entry["also_macs"]}
+
+
+def unmerge(key: str, mac: str) -> dict:
+    """«Отделить»: MAC снова отдельное устройство."""
+    data = registry.load()
+    main = norm_mac(str(key).partition("#")[0])
+    m = norm_mac(mac) if isinstance(mac, str) else None
+    entry = data["devices"].get(main or "")
+    if not entry or not m or m not in (entry.get("also_macs") or []):
+        raise OpError("Этот MAC не склеен с устройством")
+    entry["also_macs"] = [a for a in entry["also_macs"] if a != m]
+    if not entry["also_macs"]:
+        entry.pop("also_macs")
+    registry.save(data)
+    return {"key": main, "also_macs": entry.get("also_macs", [])}

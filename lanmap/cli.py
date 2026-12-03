@@ -304,6 +304,30 @@ def cmd_schedule(args) -> int:
     return 0
 
 
+def cmd_device(args) -> int:
+    """B4: забыть / вернуть устройство в «Не в сети», склеить или разделить MAC."""
+    from lanmap import ops
+    key = _resolve_mac(args.target)
+    try:
+        if args.action in ("forget", "unforget"):
+            ops.forget(key, args.action == "forget")
+            print(("Спрятано из «Не в сети»: " if args.action == "forget" else "Снова показывается: ") + key)
+        elif args.action == "merge":
+            if not args.macs:
+                raise SystemExit("Укажи MAC, которые склеить с устройством")
+            res = ops.merge(key, args.macs)
+            print(f"Склеено с {res['key']}: {', '.join(res['also_macs'])}")
+        else:
+            if len(args.macs or []) != 1:
+                raise SystemExit("Укажи один MAC, который отделить")
+            res = ops.unmerge(key, args.macs[0])
+            print(f"Отделено. У {res['key']} склеено: {', '.join(res['also_macs']) or 'ничего'}")
+    except ops.OpError as exc:
+        raise SystemExit(str(exc))
+    print("Пересобери отчёт: python -m lanmap build")
+    return 0
+
+
 def cmd_notify(args) -> int:
     """A3: уведомления только о важном — показать или поменять категории и порог обрыва интернета."""
     from lanmap import ops
@@ -971,6 +995,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tray", action="store_true",
                    help="сразу в трей с присмотром; вывод — в data/logs/lanmap.log (для автозапуска через pythonw)")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("device", help="чистый список: забыть / вернуть устройство, склеить / разделить MAC")
+    p.add_argument("action", choices=["forget", "unforget", "merge", "unmerge"])
+    p.add_argument("target", help="IP, MAC или ключ устройства")
+    p.add_argument("macs", nargs="*", help="MAC для merge / unmerge")
+    p.set_defaults(func=cmd_device)
 
     p = sub.add_parser("schedule", help="срез по расписанию, пока LanMap в трее: выключено / каждый день / раз в неделю")
     p.add_argument("mode", nargs="?", choices=["off", "daily", "weekly"])

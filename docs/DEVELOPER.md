@@ -53,7 +53,7 @@ build.build   ─► devices.make_model ─► identify.resolve ─► security 
 | | `lanmap/devices.py` | Сырые файлы → устройства по MAC |
 | | `lanmap/identify.py` | Опознание по правилам `lanmap/fingerprints/rules.json` и `data/fingerprints/*.json` |
 | | `lanmap/oui.py` | Производитель по MAC (база IEEE или `manuf` Wireshark) |
-| | `lanmap/registry.py` | Подписи владельца (`data/registry.json`) |
+| | `lanmap/registry.py` | Подписи владельца (`data/registry.json`); склейка — `aliases` (вторичный MAC → основной; в истории — `history._aliased`) |
 | | `lanmap/security.py` | Проверки безопасности (`CHECKS`), статусы находок. VPN (V7): `VPN_PPTP` (роутер — если `pptp` в `vpn_kinds`, ПК — туннели `where: pc` в `raw/vpn.json`), `VPN_L2TP_NO_IPSEC` (только ПК, поле туннеля `prohibit_ipsec` из `RasMan\Parameters`), `VPN_STALE_PEER` (пир включённого сервера роутера, рукопожатие старше `STALE_PEER_DAYS` = 90; `never` не считается — после перезагрузки роутера это норма), `VPN_SERVER_OPEN` (включённый сервер роутера; за CGNAT — `likely`). Имена туннелей и пиров — подписи владельца: они в `detail`, а в «Спросить ИИ» идёт `ai_detail` (только числа). `pc_only` у находки — `device_steps` не добавляет шаги роутера |
 | | `lanmap/recheck.py` | Перепроверка одной находки. VPN-находки: роутер перечитывается (`Probes.router`, сверка MAC шлюза), ПК — `Probes.vpn_pc` (`vpn_local.collect`); gone — только если источник прочитан целиком |
 | | `lanmap/checklist.py` | Чек-лист E1–E9 |
@@ -116,7 +116,8 @@ build.build   ─► devices.make_model ─► identify.resolve ─► security 
 | Путь | Что | Кто пишет |
 |---|---|---|
 | `snapshots/` | срезы | `scan` |
-| `registry.json` | подписи устройств | `registry.save`, `ops.sign` |
+| `registry.json` | подписи устройств; склейка MAC `also_macs`, «забыто» `hidden`/`hidden_at` (B4) | `registry.save`, `ops.sign`, `ops.merge`/`unmerge`/`forget` |
+| `seen.json` | книга «впервые / последний раз в сети» по ключу устройства (B4: «давно не видели»); даты только расширяются | `history.remember` при `build` своего среза |
 | `findings.json` | статусы находок и итоги перепроверок | `security.set_status`, `security.record_recheck` |
 | `checklist.json` | отметки E6, E8 | `checklist.set_mark` |
 | `monitor.json` | порог возвращения, пауза, последние наблюдения по сетям и до 250 событий журнала (задание `presence`) | `monitor.Monitor` |

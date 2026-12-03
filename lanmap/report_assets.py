@@ -301,6 +301,10 @@ details.panel.crit{border-color:var(--crit)}details.panel.crit>summary h2{color:
 .note{display:flex;gap:6px;align-items:flex-start;color:var(--muted);font-size:.75rem;margin:4px 0}
 .cgroup{margin-top:8px}.cgroup h3{margin:0 0 4px;font-size:.75rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
 .clead{margin:4px 0 2px;font-size:.875rem;color:var(--muted)}.clead b{font-size:1rem}.clead b.add{color:var(--accent)}.clead b.good{color:var(--good)}
+main:not(.showhid) .tile[data-hidden]{display:none}.showhid{margin:6px 0 2px}
+details.longago{margin-top:10px}details.longago>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;color:var(--muted);font-weight:600}
+details.longago>summary::-webkit-details-marker{display:none}details.longago>summary .chev{transform:rotate(-90deg);transition:transform .15s}details.longago[open]>summary .chev{transform:none}
+.mergef{margin-top:8px;display:grid;gap:4px}.mergef .mc{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.mergef p{margin:2px 0}
 .cminor{margin-top:10px;border-top:1px dashed var(--line);padding-top:6px}.cminor>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;color:var(--muted);font-weight:600}
 .cminor>summary::-webkit-details-marker{display:none}.cminor>summary .chev{transform:rotate(-90deg);transition:transform .15s}.cminor[open]>summary .chev{transform:none}
 .crow{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;flex-wrap:wrap}
@@ -820,7 +824,10 @@ fromHash();
 // поэтому обработчики кнопок и поиск плитки по id работают в любом виде
 const tiles=$$('.tile'),hasMap=main.dataset.map==='1';let viewNow='';
 function place(v){if(v==='map'){const ss=$$('.nodes[data-slot]',main);tiles.forEach(t=>{const s=ss.find(x=>x.dataset.slot===t.dataset.slot);if(s)s.appendChild(t);});}
- else{const gs=$$('details.group',main);tiles.forEach(t=>{const g=gs.find(x=>x.dataset.g===t.dataset.group);if(g)$('.grid',g).appendChild(t);});}}
+ else{const gs=$$('details.group',main);tiles.forEach(t=>{const g=gs.find(x=>x.dataset.g===t.dataset.group);if(g)$(t.dataset.sub?'.grid.'+t.dataset.sub:'.grid',g).appendChild(t);});}}
+// B4: «забытые» устройства спрятаны, пока не нажали «показать скрытые» (работает и в файле отчёта)
+$$('[data-showhid]').forEach(b=>b.addEventListener('click',()=>{const on=main.classList.toggle('showhid');
+ $$('[data-showhid] span').forEach(s=>s.textContent=s.textContent.replace(on?'показать':'спрятать',on?'спрятать':'показать'));}));
 function setView(v){if(v==='map'&&!hasMap)v='tiles';
  if(!viewNow||(viewNow==='map')!==(v==='map')){$$('.tile.open').forEach(t=>openTile(t,false));place(v);}
  document.body.classList.toggle('v-map',v==='map');main.classList.toggle('list',v==='list');
@@ -1116,6 +1123,28 @@ if(L){
    try{await api('/api/sign',{key:d.key,fields},f);back(b.dataset.id);}catch(e){}};
   $('.save',f).addEventListener('click',save);$('[data-x]',f).addEventListener('click',()=>f.remove());
   f.addEventListener('keydown',e=>{if(e.key==='Enter')save();if(e.key==='Escape')f.remove();});}));
+
+ // B4: «Забыть» / «Вернуть» и «Склеить»: отметка в реестре, отчёт пересобирается
+ $$('[data-forget]').forEach(b=>b.addEventListener('click',async ev=>{ev.stopPropagation();const d=JSON.parse(b.dataset.forget);
+  try{await api('/api/forget',d,b);back();}catch(e){}}));
+ $$('[data-merge]').forEach(b=>b.addEventListener('click',ev=>{ev.stopPropagation();
+  const acts=b.closest('.acts');let f=acts.nextElementSibling;
+  if(f&&f.classList.contains('mergef')){f.remove();return;}
+  const d=JSON.parse(b.dataset.merge);f=document.createElement('div');f.className='mergef';
+  const when=x=>x.alive?'в сети':(x.last?'видели '+x.last.split('-').reverse().join('.'):'');
+  f.innerHTML=(d.candidates.length?`<p class="muted">Это одно устройство с «${esc(d.title)}»? Отметь — станет одной плиткой с общей историей.</p>`
+    +d.candidates.map(x=>`<label class="mc"><input type="checkbox" value="${esc(x.mac)}"><b>${esc(x.title)}</b>`
+    +`<span class="mono muted">${esc(x.mac)}</span><span class="muted">${esc(x.why)}${when(x)?' · '+esc(when(x)):''}</span></label>`).join('')
+    +`<div class="lv"><button class="sbtn save" data-do>${ico('link')}склеить выбранные</button><button class="sbtn" data-x>${ico('x')}</button></div>`:'')
+   +(d.merged.length?`<p class="muted">Уже склеено:</p>`+d.merged.map(m=>`<div class="mc"><span class="mono">${esc(m)}</span>`
+    +`<button class="sbtn" data-un="${esc(m)}">${ico('undo')}отделить</button></div>`).join(''):'');
+  acts.after(f);
+  const go=$('[data-do]',f);if(go)go.addEventListener('click',async()=>{const macs=$$('input:checked',f).map(i=>i.value);
+   if(!macs.length){toast('Отметь, что склеить');return;}
+   try{await api('/api/merge',{key:d.key,macs},f);back(b.dataset.id);}catch(e){}});
+  $$('[data-un]',f).forEach(u=>u.addEventListener('click',async()=>{
+   try{await api('/api/unmerge',{key:d.key,mac:u.dataset.un},f);back(b.dataset.id);}catch(e){}}));
+  const x=$('[data-x]',f);if(x)x.addEventListener('click',()=>f.remove());}));
 
  // стоп-кадр камеры по ONVIF: кадр только в памяти страницы; пароль — в диспетчер учётных данных Windows
  async function snapCall(what,body){let r;

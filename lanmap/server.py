@@ -805,7 +805,8 @@ class Handler(BaseHTTPRequestHandler):
         action = {"/api/sign": self._sign, "/api/finding": self._finding, "/api/check": self._check,
                   "/api/recheck": self._recheck, "/api/ai/apply": self._ai_apply,
                   "/api/vpn/settings": self._vpn_settings, "/api/vpn/add": self._vpn_add,
-                  "/api/vpn/remove": self._vpn_remove}.get(route)
+                  "/api/vpn/remove": self._vpn_remove, "/api/forget": self._forget,
+                  "/api/merge": self._merge, "/api/unmerge": self._unmerge}.get(route)
         if not action:
             return self._json(404, {"error": "не найдено"})
         if self.state.scan_status()["running"]:
@@ -921,6 +922,21 @@ class Handler(BaseHTTPRequestHandler):
             with w.lock:
                 w.presence.rename(key, entry.get("name"))
         return {"key": key, "name": entry.get("name")}
+
+    def _forget(self, body: dict) -> dict:
+        hidden = body.get("hidden", True)
+        if not isinstance(hidden, bool):
+            raise ops.OpError("hidden — true или false")
+        return ops.forget(self._str(body, "key"), hidden)
+
+    def _merge(self, body: dict) -> dict:
+        macs = body.get("macs")
+        if not isinstance(macs, list) or not all(isinstance(m, str) for m in macs):
+            raise ops.OpError("Нужен список MAC для склейки")
+        return ops.merge(self._str(body, "key"), macs)
+
+    def _unmerge(self, body: dict) -> dict:
+        return ops.unmerge(self._str(body, "key"), self._str(body, "mac"))
 
     def _finding(self, body: dict) -> dict:
         found = ops.set_finding(self._str(body, "check"), self._str(body, "key"), self._str(body, "status"),

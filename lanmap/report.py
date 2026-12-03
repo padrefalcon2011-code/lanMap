@@ -237,7 +237,7 @@ LAUNCH_ICONS = {"ssh": "computer", "smb": "folder", "rdp": "computer", "telnet":
 LAUNCH_HINTS = {"rdp": "Открыть удалённый рабочий стол (mstsc)"}
 
 
-def _detail(dev: dict, found: list[dict] | None = None) -> str:
+def _detail(dev: dict, found: list[dict] | None = None, devs: list[dict] | None = None) -> str:
     ident, reg, r = dev["identity"], dev.get("registry") or {}, dev.get("router") or {}
     facts = [("IP", ", ".join(dev["ips"]) or "—"), ("MAC", dev["mac"] or "не получен")]
     facts += [(FIELD_NAMES[k], ident[k]) for k in ("vendor", "model", "firmware", "os") if ident.get(k)]
@@ -278,6 +278,18 @@ def _detail(dev: dict, found: list[dict] | None = None) -> str:
         acts.insert(1 if dev.get("mac") else 0,
                     f'<button class="act live-only" data-snap="{e(dev["key"])}" title="Стоп-кадр с камеры по ONVIF: '
                     f'видно, куда она смотрит. Пароль камеры вводишь ты">{icon("camera", "s")}<span class="lbl">Кадр</span></button>')
+    # B4: склейка MAC и «забыть» — только в веб-интерфейсе
+    merged = list((reg or {}).get("also_macs") or [])
+    cands = merge_candidates(dev, devs or [])
+    if cands or merged:
+        acts.append(f'<button class="act live-only" data-merge="{live({"key": dev["key"], "title": dev["title"], "candidates": cands, "merged": merged})}" '
+                    f'data-id="m|{e(dev["key"])}" title="Это одно устройство с другим MAC: телефон сменил случайный MAC, ноутбук с двумя адаптерами">'
+                    f'{icon("link", "s")}<span class="lbl">Склеить{" · " + str(len(merged)) if merged else ""}</span></button>')
+    if not dev.get("alive"):
+        gone = _hidden(dev)
+        acts.append(f'<button class="act live-only" data-forget="{live({"key": dev["key"], "hidden": not gone})}" '
+                    f'title="{"Снова показывать в «Не в сети»" if gone else "Спрятать из «Не в сети»; вернуть можно через «показать скрытые»"}">'
+                    f'{icon("undo" if gone else "eye", "s")}<span class="lbl">{"Вернуть" if gone else "Забыть"}</span></button>')
     target = _own_ip(dev)
     if target and not dev.get("is_local") and dev.get("alive"):
         acts.append(f'<button class="act live-only" data-link="{e(target)}" title="Минуту пинговать устройство и роутер: '
@@ -377,7 +389,64 @@ def _sec_chip(found: list[dict]) -> str:
     return f'<span class="pc p{top}" title="{e("Находки: " + names)}">{icon("shield", "s")}{g(f"p{top}")}{more}</span>'
 
 
-def _tile(dev: dict, changes: dict | None, found: list[dict] | None = None) -> str:
+LONG_AGO_DAYS = 60
+
+
+def _hidden(dev: dict) -> bool:
+    """«Забыто» владельцем и сейчас не в сети (вернувшееся в сеть видно как обычно)."""
+    return bool((dev.get("registry") or {}).get("hidden")) and not dev.get("alive")
+
+
+def _long_ago(dev: dict, day: str) -> bool:
+    """Не в сети дольше LONG_AGO_DAYS: по последнему разу в сети (срезы и присмотр). Ни разу не видели в сети,
+    а знаем дольше — тоже давно; совсем ничего не знаем — не давно."""
+    if dev.get("alive") or not day:
+        return False
+    import datetime as dt
+    last = dev.get("last_seen") or dev.get("known_since") or ((dev.get("history") or {}).get("first") or "")[:10] or None
+    try:
+        return last is not None and (dt.date.fromisoformat(day) - dt.date.fromisoformat(last)).days > LONG_AGO_DAYS
+    except ValueError:
+        return False
+
+
+def _names_of(dev: dict) -> set[str]:
+    r, facts = dev.get("router") or {}, dev.get("facts") or {}
+    names = [r.get("hostname"), r.get("label"), (facts.get("netbios") or {}).get("computer")]
+    names += list(facts.get("mdns_hosts") or [])
+    return {str(x).removesuffix(".local").lower() for x in names if x}
+
+
+MAX_CANDIDATES = 8
+
+
+def merge_candidates(dev: dict, devs: list[dict]) -> list[dict]:
+    """Кого склеить с устройством (B4): то же DHCP-, mDNS- или NetBIOS-имя; или старый случайный MAC с тем же
+    типом и производителем. Только устройства с MAC, без MAC-двойников."""
+    if not dev.get("mac") or "#" in dev["key"]:
+        return []
+    names = _names_of(dev)
+    ident = dev["identity"]
+    out = []
+    for d in devs:
+        if d is dev or not d.get("mac") or "#" in d["key"] or d["mac"] == dev["mac"]:
+            continue
+        same = names & _names_of(d)
+        if same:
+            why = "то же имя «" + sorted(same)[0] + "»"
+        elif (d.get("private_mac") and not d.get("alive") and ident.get("type") not in (None, "unknown")
+              and d["identity"].get("type") == ident.get("type") and d["identity"].get("vendor")
+              and d["identity"].get("vendor") == ident.get("vendor")):
+            why = "старый случайный MAC, тот же тип и производитель"
+        else:
+            continue
+        out.append({"mac": d["mac"], "title": d["title"], "why": why, "last": d.get("last_seen") or "",
+                    "alive": bool(d.get("alive"))})
+    return sorted(out, key=lambda x: (x["alive"], x["last"]), reverse=True)[:MAX_CANDIDATES]
+
+
+def _tile(dev: dict, changes: dict | None, found: list[dict] | None = None, devs: list[dict] | None = None,
+          sub: str = "") -> str:
     ident = dev["identity"]
     conf = ident["confidence"]
     found = found or []
@@ -405,7 +474,8 @@ def _tile(dev: dict, changes: dict | None, found: list[dict] | None = None) -> s
     ip = ", ".join(dev["ips"]) or (dev["mac"] or "")
     return (f'<article class="{cls}" id="d-{e(dev["key"])}" data-group="{e(ident["group"])}" data-status="{status}" '
             f'data-conf="{conf}" data-changed="{1 if items else 0}" data-new="{1 if is_new else 0}" '
-            f'data-find="{1 if live_found else 0}" data-slot="{e(map_slot(dev))}" data-search="{e(search)}">'
+            f'data-find="{1 if live_found else 0}" data-slot="{e(map_slot(dev))}" data-search="{e(search)}"'
+            f'{" data-hidden=1" if _hidden(dev) else ""}{(" data-sub=" + sub) if sub else ""}>'
             f'<button class="thead" aria-expanded="false">'
             f'<span class="ticon" {gstyle(ident["group"])}>{icon(type_icon(ident["type"]), "", ident["type_label"])}'
             f'<i class="dot {"" if dev["alive"] else "off"}" title="{dot_label}"></i></span>'
@@ -414,7 +484,7 @@ def _tile(dev: dict, changes: dict | None, found: list[dict] | None = None) -> s
             f'<span class="ip mono">{e(ip)}</span></span>'
             f'<span class="tside">{_meter(conf)}{_connection(dev.get("router") or {})}</span>'
             f'<span class="tmarks">{marks}</span><span class="tone">{_one_mark(dev, items, found)}</span></button>'
-            f'{_detail(dev, found)}</article>')
+            f'{_detail(dev, found, devs)}</article>')
 
 
 def _one_mark(dev: dict, items: list[dict], found: list[dict]) -> str:
@@ -1234,13 +1304,29 @@ def render(model: dict) -> str:
         f'aria-label="{e(g)}: {count[g]}">{icon(GROUP_ICONS.get(g, "unknown"))}'
         f'<span class="badge">{count[g]}</span></button>' for g in groups)
     sections = []
+    started_day = (meta.get("started") or "")[:10]
     for gname in groups:
-        tiles = "".join(_tile(d, changes, found_by_key.get(d["key"])) for d in devs if d["identity"]["group"] == gname)
+        members = [d for d in devs if d["identity"]["group"] == gname]
+        # B4: в «Не в сети» — давно не виденные свёрнуты отдельно, «забытые» спрятаны до «показать скрытые»
+        old = [d for d in members if gname == OFFLINE_GROUP and _long_ago(d, started_day)]
+        recent = [d for d in members if d not in old]
+        tiles = "".join(_tile(d, changes, found_by_key.get(d["key"]), devs) for d in recent)
+        hidden = sum(1 for d in members if _hidden(d))
+        shown = count[gname] - hidden
+        extra = ""
+        if old:
+            extra += (f'<details class="longago"><summary>{icon("chevron", "s chev")}давно не видели (больше '
+                      f'{LONG_AGO_DAYS} дней) <span class="n">{sum(1 for d in old if not _hidden(d))}</span></summary>'
+                      f'<div class="grid old">{"".join(_tile(d, changes, found_by_key.get(d["key"]), devs, "old") for d in old)}'
+                      f'</div></details>')
+        if hidden:
+            extra += (f'<button class="sbtn showhid" type="button" data-showhid>{icon("eye", "s")}'
+                      f'<span>показать скрытые: {hidden}</span></button>')
         is_open = "" if gname == OFFLINE_GROUP else " open"
-        sections.append(f'<details class="group" data-gname="{e(gname)}" {gstyle(gname)}{is_open}><summary>{icon("chevron", "s chev")}'
+        sections.append(f'<details class="group" data-g="{e(gname)}" {gstyle(gname)}{is_open}><summary>{icon("chevron", "s chev")}'
                         f'<span class="gico">{icon(GROUP_ICONS.get(gname, "unknown"))}</span>{e(gname)} '
-                        f'<span class="n">{count[gname]}</span></summary>'
-                        f'<div class="grid">{tiles}</div></details>')
+                        f'<span class="n">{shown}</span></summary>'
+                        f'<div class="grid">{tiles}</div>{extra}</details>')
     has_changes = any(((changes or {}).get("by_key") or {}).get(d["key"]) for d in devs)
     changed_btn = (f'<button class="iconbtn" id="f-changed">{icon("delta", "s")}<span>изменились</span></button>'
                    if has_changes else "")

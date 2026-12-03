@@ -130,10 +130,21 @@ def build(snapshot: Path, baseline: Path | None = None) -> dict:
     # Прерванный или испорченный срез собрать можно (build <путь>), но отчёт должен об этом сказать
     model["snapshot_check"] = snapshot_mod.verify(snapshot)
     # Календарь наблюдений: в каких из последних срезов той же сети было каждое устройство
-    hist = history.observe(snapshot, model["devices"])
+    hist = history.observe(snapshot, model["devices"], aliases=registry.aliases(reg))
     model["history_snapshots"] = hist["snapshots"]
+    seen = history.monitor_seen()
     for dev in model["devices"]:
         dev["history"] = hist["by_key"].get(dev["key"])
+        dev["last_seen"] = history.last_seen(dev, seen, (model.get("meta") or {}).get("started"))
+    # B4: книга «впервые / последний раз в сети» — только для срезов из своей папки данных
+    day = ((model.get("meta") or {}).get("started") or "")[:10]
+    from lanmap.scan import snapshots_dir
+    own = snapshot.resolve().parent == snapshots_dir().resolve()
+    book = history.remember(model["devices"], day, write=own)
+    for dev in model["devices"]:
+        b = book.get(dev["key"]) or {}
+        dev["last_seen"] = max((x for x in (dev["last_seen"], b.get("alive")) if x), default=None)
+        dev["known_since"] = b.get("first")
     baseline = Path(baseline) if baseline else changes.previous_snapshot(snapshot)
     model["changes"] = None
     if baseline and baseline.resolve() != snapshot.resolve():
