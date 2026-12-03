@@ -6,6 +6,7 @@
   echo(ip, reason, ttl=, df=, size=) — ICMP-эхо с опциями для инструментов (трассировка, MTU), подробный исход;
   tcp_connect(ip, port, reason)   — TCP-соединение и сразу закрытие, без единого байта данных;
   udp_exchange(ip, port, payload, reason) — одна датаграмма DNS (53) или SNTP (123) и один ответ от того же адреса;
+  web_get(ip, port, host, "tool")  — только инструменты: TCP → TLS с SNI → один GET, читаются только заголовки (80, 443);
   resolve(name)                   — имя → адреса через системный резолвер, с тайм-аутом;
   route(ip)                       — куда Windows отправит пакет: интерфейс, «через шлюз» или «напрямую» (пакетов нет).
 
@@ -26,6 +27,7 @@ import ctypes
 import ipaddress
 import re
 import socket
+import ssl
 import threading
 import time
 
@@ -354,6 +356,163 @@ def tcp_connect(ip: str, port: int, reason: str, timeout: float = 3.0, *, retry:
         return {"ok": False, "rtt_ms": None, "why": "unreachable" if unreachable else "error"}
     finally:
         sock.close()
+
+
+# --- Веб: один запрос к сайту (T4, «почему не открывается сайт») -----------------------------
+
+WEB_PORTS = {80: False, 443: True}   # порт → TLS; других портов нет: это не сканер
+WEB_MAX_HEAD = 16384                 # читаем только строку статуса и заголовки, тело не нужно
+WEB_MAX_PATH = 512
+USER_AGENT = "LanMap (site check)"   # браузер не подделываем
+_WEB_PATH = re.compile(r"/[!-~]*")   # печатный ASCII без пробелов и переводов строк
+
+
+def _tls_context(verify: bool) -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    if not verify:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def _tls_wrap(sock, server_hostname: str, verify: bool):
+    return _tls_context(verify).wrap_socket(sock, server_hostname=server_hostname)
+
+
+def _chain(conn) -> list[bytes] | None:
+    """Цепочка, которую прислал сервер (DER), — для проверки средствами Windows (nettools/wincert.py)."""
+    try:
+        return [bytes(c) for c in conn.get_unverified_chain() or []] or None
+    except (AttributeError, ssl.SSLError, ValueError, TypeError):
+        der = conn.getpeercert(binary_form=True)
+        return [der] if der else None
+
+
+def _web_why(exc: BaseException) -> str:
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return "timeout"
+    if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        return "reset"
+    if isinstance(exc, ssl.SSLEOFError):
+        return "reset"                       # сервер (или кто-то по пути) молча закрыл соединение
+    return "error"
+
+
+def parse_head(data: bytes) -> dict | None:
+    """Строка статуса и заголовки HTTP → {"status", "reason", "headers": {имя: значение}}; не HTTP — None."""
+    head = data.split(b"\r\n\r\n", 1)[0].decode("iso-8859-1", "replace")
+    lines = head.split("\r\n")
+    m = re.fullmatch(r"HTTP/\d(?:\.\d)? (\d{3})(?: (.*))?", lines[0].strip())
+    if not m:
+        return None
+    headers: dict[str, str] = {}
+    for line in lines[1:]:
+        name, sep, value = line.partition(":")
+        if sep and name.strip():
+            headers.setdefault(name.strip().lower(), value.strip()[:512])
+    return {"status": int(m.group(1)), "reason": (m.group(2) or "").strip()[:100], "headers": headers}
+
+
+def web_get(ip: str, port: int, host: str, reason: str, path: str = "/", timeout: float = 5.0, *,
+            verify: bool = True, guard: Guard | None = None, sock_factory=socket.socket, tls_wrap=None) -> dict:
+    """Один запрос к сайту так, как это делает браузер, но без тела: TCP → TLS с именем сайта (SNI, только порт 443)
+    → «GET путь», читаются только строка статуса и заголовки, соединение закрывается.
+
+    Только для сетевых инструментов (reason "tool", сторож Р1 на адрес) и только порты 80 и 443. Запрос фиксированный:
+    Host, User-Agent LanMap, Accept, Connection: close — ни кук, ни данных о сети.
+    verify=False — без проверки сертификата (узнать, что за сертификат, когда проверка не прошла).
+
+    → {"stage": на каком шаге закончилось (tcp / tls / http / done), "ok", "why" (refused / timeout / unreachable /
+       reset / cert / handshake / garbage / error), "tcp_ms",
+       "tls": {"version", "verified", "error", "code", "cert" (getpeercert), "der" и "chain" (без проверки)} или None,
+       "http": {"status", "reason", "location", "server", "ms"} или None}"""
+    guard = guard or GUARD
+    if reason != "tool":
+        raise Denied("Запрос к сайту — только сетевой инструмент по команде владельца")
+    if port not in WEB_PORTS:
+        raise Denied("Запрос к сайту — только порты 80 и 443")
+    if not (valid_hostname(host) or host == ip):
+        raise Denied("Имя сайта записано неверно")
+    if not isinstance(path, str) or len(path) > WEB_MAX_PATH or not _WEB_PATH.fullmatch(path):
+        raise Denied("Путь на сайте — с «/», без пробелов, не длиннее 512 знаков")
+    if not 0.5 <= timeout <= 15:
+        raise Denied("Тайм-аут — от 0,5 до 15 с")
+    key = guard.admit(ip, reason, port=port)
+    family = socket.AF_INET6 if ":" in key else socket.AF_INET
+    use_tls = WEB_PORTS[port]
+    out: dict = {"stage": "tcp", "ok": False, "why": None, "tcp_ms": None, "tls": None, "http": None}
+    sock = sock_factory(family, socket.SOCK_STREAM)
+    conn = sock
+    started = time.perf_counter()
+    try:
+        sock.settimeout(timeout)
+        try:
+            sock.connect((key, port))
+        except ConnectionRefusedError:
+            out["why"] = "refused"
+            return out
+        except (socket.timeout, TimeoutError):
+            out["why"] = "timeout"
+            return out
+        except OSError as exc:
+            unreachable = getattr(exc, "winerror", None) in (10051, 10065) or exc.errno in (101, 113)
+            out["why"] = "unreachable" if unreachable else "error"
+            return out
+        out["tcp_ms"] = round((time.perf_counter() - started) * 1000, 1)
+        if use_tls:
+            out["stage"] = "tls"
+            tls_started = time.perf_counter()
+            try:
+                conn = (tls_wrap or _tls_wrap)(sock, host, verify)
+            except ssl.SSLCertVerificationError as exc:
+                out["why"] = "cert"
+                out["tls"] = {"verified": False, "code": getattr(exc, "verify_code", None),
+                              "error": str(getattr(exc, "verify_message", "") or exc)[:200]}
+                return out
+            except ssl.SSLError as exc:
+                why = _web_why(exc)
+                out["why"] = "handshake" if why == "error" else why
+                out["tls"] = {"verified": None, "error": (getattr(exc, "reason", None) or str(exc))[:200]}
+                return out
+            except OSError as exc:
+                out["why"] = _web_why(exc)
+                return out
+            out["tls"] = {"version": conn.version(), "verified": verify, "error": None,
+                          "ms": round((time.perf_counter() - tls_started) * 1000, 1),
+                          "cert": conn.getpeercert() if verify else None,
+                          "der": None if verify else conn.getpeercert(binary_form=True),
+                          "chain": None if verify else _chain(conn)}
+        out["stage"] = "http"
+        http_started = time.perf_counter()
+        request = (f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {USER_AGENT}\r\nAccept: */*\r\n"
+                   "Connection: close\r\n\r\n").encode("ascii")
+        data = b""
+        try:
+            conn.sendall(request)
+            while b"\r\n\r\n" not in data and len(data) < WEB_MAX_HEAD:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        except (OSError, ssl.SSLError) as exc:
+            if not data:
+                out["why"] = _web_why(exc)
+                return out
+        head = parse_head(data) if data else None
+        if head is None:
+            out["why"] = "garbage" if data else "reset"
+            return out
+        h = head["headers"]
+        out["http"] = {"status": head["status"], "reason": head["reason"], "location": h.get("location"),
+                       "server": h.get("server"), "ms": round((time.perf_counter() - http_started) * 1000, 1)}
+        out.update(stage="done", ok=True)
+        return out
+    finally:
+        try:
+            conn.close()
+        finally:
+            if conn is not sock:
+                sock.close()
 
 
 # --- Имена -----------------------------------------------------------------------------------

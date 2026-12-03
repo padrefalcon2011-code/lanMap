@@ -30,13 +30,15 @@ from lanmap.util import UserError
 MAX_SECONDS = 600           # Р1: инструмент работает не дольше 10 минут
 LEVELS = ("ok", "warn", "bad")
 
-# имя → (модуль, нужна ли цель: "host" — обязательна, "optional" — по желанию, None — без цели, описание)
+# имя → (модуль, нужна ли цель: "host" — обязательна, "url" — адрес сайта (имя и путь), "optional" — по желанию,
+#        "adapter" — имя адаптера, None — без цели; описание)
 TOOLS: dict[str, tuple[str, str | None, str]] = {
     "ping": ("ping", "host", "ping: время ответа, потери, разброс"),
     "trace": ("trace", "host", "трассировка: путь до узла по шагам"),
     "port": ("port", "host", "открыт ли порт на узле (нужен --port)"),
     "mtu": ("mtu", "host", "самый большой пакет без дробления до узла"),
     "dns": ("dns", "host", "записи имени у DNS этого ПК, роутера и публичного DNS"),
+    "site": ("site", "url", "почему не открывается сайт: DNS, соединение, шифрование, ответ — по шагам"),
     "mydns": ("mydns", None, "DNS-серверы адаптеров и записи в hosts"),
     "adapters": ("adapters", None, "сетевые адаптеры: адреса, шлюз, DNS, DHCP, MAC, скорость"),
     "proxy": ("proxy", None, "прокси Windows и системных служб"),
@@ -243,18 +245,43 @@ def module(name: str):
     return importlib.import_module(f"lanmap.nettools.{TOOLS[name][0]}")
 
 
-def run(name: str, target: str | None = None, opts: dict | None = None, ctx: Context | None = None) -> dict:
-    """Запустить инструмент по имени. Ошибки ввода и отказ сторожа — UserError с понятным текстом."""
+# настройки запуска, которые понимают инструменты (командная строка и страница «Инструменты» — одни и те же)
+OPTS = ("count", "seconds", "size", "df", "port", "type", "probes", "hops", "continuous", "names", "internet",
+        "confirm")
+
+
+def prepare(name: str, target: str | None = None, opts: dict | None = None) -> tuple[str | None, dict]:
+    """Проверить ввод до запуска (сервер отвечает ошибкой сразу, а не из фона): → (цель, настройки).
+    Цель нормализуется (имя хоста, адрес сайта, имя адаптера); неизвестные настройки — отказ."""
     mod = module(name)
     need = TOOLS[name][1]
-    if need == "host" and not target:
+    if target is not None and not isinstance(target, str):
+        raise UserError("Адрес — строкой")
+    target = (target or "").strip() or None
+    if need in ("host", "url") and not target:
         raise UserError(f"{name}: нужен адрес — имя узла или IP")
     if need is None and target:
         raise UserError(f"{name}: адрес не нужен")
     if target:
-        target = adapter_name(target) if need == "adapter" else host(target)
+        if need == "adapter":
+            target = adapter_name(target)
+        elif need == "url":
+            target = mod.normalize(target)
+        else:
+            target = host(target)
+    if opts is not None and not isinstance(opts, dict):
+        raise UserError("Настройки — объектом")
+    extra = sorted(set(opts or {}) - set(OPTS) - {"tool"})
+    if extra:
+        raise UserError("Неизвестная настройка: " + ", ".join(str(k)[:20] for k in extra[:3]))
+    return target, dict(opts or {})
+
+
+def run(name: str, target: str | None = None, opts: dict | None = None, ctx: Context | None = None) -> dict:
+    """Запустить инструмент по имени. Ошибки ввода и отказ сторожа — UserError с понятным текстом."""
+    mod = module(name)
+    target, opts = prepare(name, target, opts)
     ctx = ctx or Context()
-    opts = dict(opts or {})
     opts.setdefault("tool", name)
     try:
         out = mod.run(target, opts, ctx)

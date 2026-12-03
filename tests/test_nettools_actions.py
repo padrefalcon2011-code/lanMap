@@ -327,7 +327,7 @@ class RunTest(Base):
 
 class CmdToolTest(unittest.TestCase):
     def args(self, **kw):
-        base = {k: None for k in cli.TOOL_OPTS}
+        base = {k: None for k in nettools.OPTS}
         base.update(name="renew", target="Ethernet", json=False, confirm=False)
         base.update(kw)
         return argparse.Namespace(**base)

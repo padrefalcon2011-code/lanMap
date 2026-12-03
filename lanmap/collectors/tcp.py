@@ -75,6 +75,9 @@ def _decode_cert(der: bytes) -> dict:
     return info
 
 
+decode_cert = _decode_cert  # для инструмента «почему не открывается сайт» (nettools/site.py)
+
+
 def sweep_cert_tmp() -> list[str]:
     """Удалить временные PEM, оставшиеся от прошлых срезов → имена тех, что удалить не вышло."""
     left = []

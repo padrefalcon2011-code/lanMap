@@ -756,15 +756,13 @@ def cmd_internet(args) -> int:
     return 0 if obs.internet == "ok" else 1
 
 
-TOOL_OPTS = ("count", "seconds", "size", "df", "port", "type", "probes", "hops", "continuous", "names", "internet",
-             "confirm")
 
 
 def cmd_tool(args) -> int:
     """Сетевой инструмент: вывод одной строкой и подробности; --json — результат целиком. Ctrl+C — «Стоп»."""
     import threading
     from lanmap import nettools
-    opts = {k: getattr(args, k) for k in TOOL_OPTS if getattr(args, k) not in (None, False)}
+    opts = {k: getattr(args, k) for k in nettools.OPTS if getattr(args, k) not in (None, False)}
     stop = threading.Event()
 
     def tick(p):
@@ -961,7 +959,7 @@ def main(argv: list[str] | None = None) -> int:
                        formatter_class=argparse.RawDescriptionHelpFormatter,
                        description="\n".join(f"  {k:9} {v[2]}" for k, v in TOOLS.items()))
     p.add_argument("name", choices=list(TOOLS))
-    p.add_argument("target", nargs="?", help="имя узла или IP (для ping, trace, port, mtu, dns; у time — по желанию); "
+    p.add_argument("target", nargs="?", help="имя узла или IP (для ping, trace, port, mtu, dns; у time — по желанию); у site — адрес сайта; "
                                              "у renew — имя адаптера (без него — основной)")
     p.add_argument("--json", action="store_true", help="результат целиком в JSON")
     p.add_argument("--count", type=int, help="ping: сколько пакетов (по умолчанию 10)")
