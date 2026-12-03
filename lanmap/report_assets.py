@@ -104,13 +104,18 @@ THEME_CSS = (
     ".pgrp button:hover{color:var(--accent)}.pgrp button:disabled{opacity:.4;cursor:default}"
     ".pgrp button[aria-pressed=true]{background:var(--accent);color:var(--on-fill)}"
     ".pgrp svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}"
+    ".pmode button{padding:0 10px;font-weight:600}"
+    # B1: подпись из словаря — оба варианта в разметке, виден один; техника прячется в простом режиме
+    ".glw>.gs{display:none}html[data-mode=simple] .glw>.gs{display:inline}html[data-mode=simple] .glw>.gd{display:none}"
+    "html[data-mode=simple] .tech,html[data-mode=simple] .ip,html[data-mode=simple] .pc.port{display:none!important}"
+    "abbr.term{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}"
     "\n"
 )
 
 # В <head>: тема и шрифт до первой отрисовки, без мигания. localStorage — только через try:
 # в некоторых режимах браузер его запрещает, и без try скрипт падал целиком.
 PREFS_HEAD_JS = r"""(function(){var d=document.documentElement,g=function(k){try{return localStorage.getItem('lanmap.'+k)}catch(e){return null}};
-var t=g('theme');if(t==='light'||t==='dark')d.dataset.theme=t;var f=+g('font');if(f>=87&&f<=150)d.style.fontSize=f+'%';})();"""
+var t=g('theme');if(t==='light'||t==='dark')d.dataset.theme=t;if(g('mode')==='simple')d.dataset.mode='simple';var f=+g('font');if(f>=87&&f<=150)d.style.fontSize=f+'%';})();"""
 
 # Переключатели [data-theme-set] (light / auto / dark) и [data-font] (-1 / 1); ключи lanmap.theme, lanmap.font.
 PREFS_JS = r"""
@@ -133,17 +138,27 @@ function size(i,save){font=Math.max(0,Math.min(STEPS.length-1,i));d.style.fontSi
  document.querySelectorAll('[data-font]').forEach(b=>{b.disabled=b.dataset.font<0?font===0:font===STEPS.length-1;
   b.title=(b.dataset.font<0?'Мельче':'Крупнее')+' · сейчас '+STEPS[font]+' %';});}
 document.querySelectorAll('[data-theme-set]').forEach(b=>b.addEventListener('click',()=>theme(b.dataset.themeSet,true)));
+// B1: «Просто / Подробно» — подписи из словаря (lanmap/glossary.py) и техника (.tech) переключаются через CSS
+function mode(v,save){if(v!=='simple')v='detail';if(v==='simple')d.dataset.mode='simple';else delete d.dataset.mode;
+ if(save)put('mode',v);document.querySelectorAll('[data-mode-set]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.modeSet===v));}
+document.querySelectorAll('[data-mode-set]').forEach(b=>b.addEventListener('click',()=>mode(b.dataset.modeSet,true)));
+mode(get('mode'),false);
 document.querySelectorAll('[data-font]').forEach(b=>b.addEventListener('click',()=>size(font+(+b.dataset.font),true)));
 theme(get('theme'),false);size(font,false);
 })();
 """
 
 
-def prefs_html() -> str:
-    """Кнопки A− / A+ и тема «светлая / как в системе / тёмная». Значки — из ICONS (нужен на странице)."""
+def prefs_html(mode: bool = False) -> str:
+    """Кнопки A− / A+ и тема «светлая / как в системе / тёмная». Значки — из ICONS (нужен на странице).
+    mode — ещё «Просто / Подробно» (B1, отчёт)."""
     def ico(name):
         return f'<svg aria-hidden="true"><use href="#i-{name}"/></svg>'
-    return ('<span class="prefs">'
+    simple = ('<span class="pgrp pmode" role="group" aria-label="Подписи">'
+              '<button type="button" data-mode-set="simple" title="Простые слова, без адресов и портов">Просто</button>'
+              '<button type="button" data-mode-set="detail" title="Все подробности: адреса, порты, коды">Подробно</button>'
+              '</span>') if mode else ""
+    return ('<span class="prefs">' + simple +
             '<span class="pgrp" role="group" aria-label="Размер шрифта">'
             '<button type="button" data-font="-1" aria-label="Мельче">A−</button>'
             '<button type="button" data-font="1" aria-label="Крупнее">A+</button></span>'
@@ -981,7 +996,7 @@ sync();
  if(sel&&store.get('stale')!==null)sel.value=store.get('stale');
  function show(){const days=Math.floor((Date.now()-t)/864e5),lim=limit();
   const stale=!isNaN(days)&&lim>0&&days>=lim;b.hidden=!stale;if(!stale)return;
-  b.querySelector('span').textContent=`срезу ${days} дн.`;
+  b.querySelector('.n').textContent=days;
   b.title=`Срез сделан ${days} дн. назад — сеть могла измениться. `+(window.LANMAP?'Нажми, чтобы сделать новый срез.'
    :'Новый срез: python -m lanmap scan')+' Порог — в «О срезе».';}
  if(sel)sel.addEventListener('change',()=>{store.set('stale',sel.value);show();});

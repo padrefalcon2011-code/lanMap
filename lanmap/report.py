@@ -25,6 +25,7 @@ from lanmap.recheck import SUPPORTED as RECHECKABLE
 from lanmap import devices as dev_mod
 from lanmap.devices import CERT_SOON, connection_text
 from lanmap.identify import GROUPS, LEVEL_NAMES, TYPES
+from lanmap.glossary import g, gn, term, terms
 from lanmap.report_assets import ASK_JS, CSS, ICONS, JS, PREFS_HEAD_JS, PREFS_JS, SETUP_JS, prefs_html
 
 SOURCE_NAMES = {
@@ -197,7 +198,7 @@ def _port_chip(s: dict, full: bool = False) -> str:
         expired = cert["days"] < 0
         soon = (f'<span class="certw{" crit" if expired else ""}">{icon("lock", "s")}'
                 f'{"истёк" if expired else str(cert["days"]) + " дн."}</span>')
-    return f'<span class="pc {cls}" title="{e(tip)}">{warn}{e(label)}{soon}</span>'
+    return f'<span class="pc port {cls}" title="{e(tip)}">{warn}{e(label)}{soon}</span>'
 
 
 def _flags(dev: dict) -> str:
@@ -228,6 +229,9 @@ def _flags(dev: dict) -> str:
     return "".join(out)
 
 
+# В простом режиме (B1) прячутся адреса: подпись и значение получают класс tech
+TECH_FACTS = {"IP": ' class="tech"', "MAC": ' class="tech"'}
+
 LAUNCH_ICONS = {"ssh": "computer", "smb": "folder", "rdp": "computer", "telnet": "alert", "vlc": "media",
                 "wol": "power"}
 LAUNCH_HINTS = {"rdp": "Открыть удалённый рабочий стол (mstsc)"}
@@ -243,7 +247,9 @@ def _detail(dev: dict, found: list[dict] | None = None) -> str:
             facts.append(("DHCP-имя", r["hostname"]))
     facts += [(label, reg[k]) for k, label in (("place", "Место"), ("owner", "Владелец"), ("purpose", "Назначение"))
               if reg.get(k)]
-    facts_html = "".join(f'<span>{e(k)}</span><b class="{"mono" if k == "MAC" else ""}">{e(v)}</b>' for k, v in facts)
+    facts_html = "".join(f'<span{TECH_FACTS.get(k, "")}>{term(k) if k in ("MAC",) else terms(k)}</span>'
+                         f'<b class="{"mono" if k == "MAC" else ""}{" tech" if k in TECH_FACTS else ""}">{e(v)}</b>'
+                         for k, v in facts)
     ports = "".join(_port_chip(s, full=True) for s in dev["services"]) or '<span class="muted">открытых TCP-портов нет</span>'
 
     acts = []
@@ -306,7 +312,7 @@ def _detail(dev: dict, found: list[dict] | None = None) -> str:
            f'<h4>Улики</h4><ul>{evidence or "<li>улик нет</li>"}</ul>'
            f'<p class="src">Правила: {e(", ".join(ident["rules"]) or "нет")}</p></details>')
     slines = "".join(
-        f'<div class="sline"><span class="pc p{f["priority"]}">{icon("shield", "s")}П{f["priority"]}</span>'
+        f'<div class="sline"><span class="pc p{f["priority"]}">{icon("shield", "s")}{g(f"p{f['priority']}")}</span>'
         f'<a href="#sec-{e(f["id"])}">{e(sec_mod.BY_ID[f["id"]].title)}</a>{_status_chip(f)}</div>'
         for f in found or [])
     slines += "".join(
@@ -323,7 +329,7 @@ def _detail(dev: dict, found: list[dict] | None = None) -> str:
             f'</span><span class="tmain"><b>{e(dev["title"])}</b><span class="sub">{e(dev.get("subtitle") or ident.get("type_label") or "")}</span></span>'
             f'<button class="iconbtn dclose" title="Закрыть (Esc)" aria-label="Закрыть">{icon("x", "s")}</button></div>')
     return (f'<div class="tdetail" hidden>{head}<div class="dgrid"><div class="facts">{facts_html}</div>'
-            f'<div class="ports">{ports}</div></div>{slines}<div class="acts">{"".join(acts)}</div>'
+            f'<div class="ports tech">{ports}</div></div>{slines}<div class="acts">{"".join(acts)}</div>'
             f'<div class="linkres" hidden></div>{why}</div>')
 
 
@@ -368,7 +374,7 @@ def _sec_chip(found: list[dict]) -> str:
     top = min(f["priority"] for f in live)
     names = "; ".join(sec_mod.BY_ID[f["id"]].title for f in live)
     more = f"·{len(live)}" if len(live) > 1 else ""
-    return f'<span class="pc p{top}" title="{e("Находки: " + names)}">{icon("shield", "s")}П{top}{more}</span>'
+    return f'<span class="pc p{top}" title="{e("Находки: " + names)}">{icon("shield", "s")}{g(f"p{top}")}{more}</span>'
 
 
 def _tile(dev: dict, changes: dict | None, found: list[dict] | None = None) -> str:
@@ -387,7 +393,7 @@ def _tile(dev: dict, changes: dict | None, found: list[dict] | None = None) -> s
     shown = sorted(ports, key=lambda s: (s["port"] not in RISKY_PORTS, s["port"]))[:MAX_TILE_PORTS]
     port_chips = "".join(_port_chip(s) for s in shown)
     if len(ports) > MAX_TILE_PORTS:
-        port_chips += f'<span class="pc" title="ещё портов">+{len(ports) - MAX_TILE_PORTS}</span>'
+        port_chips += f'<span class="pc port" title="ещё портов">+{len(ports) - MAX_TILE_PORTS}</span>'
     chg = "".join(change_chip(x) for x in items)
     marks = (f'{_sec_chip(found)}{chg}{port_chips}{_flags(dev)}')
 
@@ -605,8 +611,8 @@ def _changes(model: dict) -> str:
           [_fw_row(f, by_ip, present, f'<span class="pc crit">{icon("plus", "s")}</span>') for f in c["forwards_added"]])
     def frow(f: dict, gone: bool = False) -> str:
         chip = (f'<span class="pc del">{icon("check", "s")}нет</span>' if gone else
-                f'<span class="pc p{f["priority"]}">{icon("shield", "s")}П{f["priority"]}</span>')
-        return row(f, f'{chip}<span>{e(sec_mod.BY_ID[f["id"]].title)}</span>')
+                f'<span class="pc p{f["priority"]}">{icon("shield", "s")}{g(f"p{f['priority']}")}</span>')
+        return row(f, f'{chip}<span>{terms(sec_mod.BY_ID[f["id"]].title)}</span>')
 
     if cl:
         crit = sec_mod.CRITERIA
@@ -655,13 +661,13 @@ def _crit_row(c: dict, present: set[str], advice: askai_mod.Advice) -> str:
         bar = (f'<span class="mini" title="{c["done"]} из {c["total"]}"><i style="width:{share}%"></i></span>'
                f'<span class="frac">{c["done"]}/{c["total"]}</span>')
     body = []
-    for g in c.get("findings") or []:
-        if g["open"]:
-            body.append(f'<a class="pc p{g["priority"]}" href="#sec-{e(g["id"])}" title="К карточке находки">'
-                        f'{icon("shield", "s")}П{g["priority"]} · {e(g["title"])}{" ×" + str(g["open"]) if g["open"] > 1 else ""}</a>')
-        if g["quiet"]:
-            body.append(f'<a class="pc" href="#sec-{e(g["id"])}">{icon("check", "s")}оставлено осознанно · '
-                        f'{e(g["title"])}{" ×" + str(g["quiet"]) if g["quiet"] > 1 else ""}</a>')
+    for grp in c.get("findings") or []:
+        if grp["open"]:
+            body.append(f'<a class="pc p{grp["priority"]}" href="#sec-{e(grp["id"])}" title="К карточке находки">'
+                        f'{icon("shield", "s")}{g(f"p{grp['priority']}")} · {terms(grp["title"])}{" ×" + str(grp["open"]) if grp["open"] > 1 else ""}</a>')
+        if grp["quiet"]:
+            body.append(f'<a class="pc" href="#sec-{e(grp["id"])}">{icon("check", "s")}оставлено осознанно · '
+                        f'{terms(grp["title"])}{" ×" + str(grp["quiet"]) if grp["quiet"] > 1 else ""}</a>')
     devs = c.get("devices") or []
     if devs:
         lead = {"E1": "Незнакомые", "E3": "Камеры и умный дом", "E9": "Без закреплённого адреса"}.get(c["id"], "")
@@ -700,8 +706,8 @@ def _crit_row(c: dict, present: set[str], advice: askai_mod.Advice) -> str:
     if c["status"] != "ok" or c["id"] in ("E6", "E8"):
         body.append(_advice_button(advice.criterion(c)))
     return (f'<details class="erow {cls}"><summary><span class="est {cls}" title="{e(label)}" aria-label="{e(label)}">'
-            f'{icon(ico)}</span><span class="ecode">{e(c["id"])}</span>'
-            f'<span class="eico">{icon(CRIT_ICONS.get(c["id"], "info"))}</span><span class="etitle">{e(c["title"][:1].upper() + c["title"][1:])}</span>'
+            f'{icon(ico)}</span><span class="ecode tech">{e(c["id"])}</span>'
+            f'<span class="eico">{icon(CRIT_ICONS.get(c["id"], "info"))}</span><span class="etitle">{terms(c["title"][:1].upper() + c["title"][1:])}</span>'
             f'{bar}{icon("chevron", "s chev")}</summary><div class="ebody">{"".join(body)}</div></details>')
 
 
@@ -906,14 +912,14 @@ def _finding_card(check, items: list[dict], present: set[str], rvendor: str | No
     rows = "".join(_dev_row(check, f, present, rvendor, advice, expanded=f is first) for f in items)
     start = (f'<article class="scard p{prio}{" quiet" if not live else ""}{" compact" if compact else ""}" '
              f'id="sec-{e(check.id)}">')
-    priority = f'<span class="prio">{icon("alert", "s")}{e(sec_mod.PRIORITY_NAMES[prio])}</span>'
+    priority = f'<span class="prio">{icon("alert", "s")}{g(f"p{prio}_name")}</span>'
     more_label = "Подробнее о риске" if compact else "Подробнее"
     more = (f'<details class="more"><summary>{icon("info", "s")}{more_label}</summary><p class="frisk">{e(check.risk)}</p>'
             f'<div class="hgrid"><div class="hbox"><b>{icon("alert", "s")}Что может сломаться</b>{e(check.breaks)}</div>'
             f'<div class="hbox"><b>{icon("undo", "s")}Как вернуть</b>{e(check.rollback)}</div>'
             f'<div class="hbox"><b>{icon("check", "s")}Как убедиться</b>{e(check.verify)}</div></div></details>')
     if compact:
-        return (f'{start}<div class="fhead"><h3>{e(check.title)}</h3>{priority}</div>'
+        return (f'{start}<div class="fhead"><h3>{terms(check.title)}</h3>{priority}</div>'
                 f'<p class="frisk">При слишком широких разрешениях другие устройства в сети могут получить доступ к файлам.</p>'
                 f'<div class="fobjs">{rows}</div>{more}</article>')
     who = (f'<span class="facet {"net" if check.who == "internet" else ""}" '
@@ -930,7 +936,7 @@ def _finding_card(check, items: list[dict], present: set[str], rvendor: str | No
     note_text = REACH_NOTES.get(next((f.get("reach") for f in items if f.get("reach")), None), check.note)
     note = f'<div class="fnote">{icon("info", "s")}<span>{e(note_text)}</span></div>' if note_text else ""
     return (f'{start}'
-            f'<div class="fhead"><span class="fico">{icon(check.icon)}</span><h3>{e(check.title)}</h3>'
+            f'<div class="fhead"><span class="fico">{icon(check.icon)}</span><h3>{terms(check.title)}</h3>'
             f'{priority}<span class="facets">{who}<i class="sep"></i>{stakes}</span></div>'
             f'{_scheme(check, items)}'
             f'{"<div class=threat><span class=lbl2>Чем грозит</span>" + threat + "</div>" if threat else ""}'
@@ -955,7 +961,7 @@ def _security(model: dict) -> str:
         n = sum(1 for f in live if f["priority"] == p)
         label = sec_mod.PRIORITY_NAMES[p]
         return (f'<span class="cnt p{p}{" zero" if not n else ""}" title="{e(label)}" aria-label="{e(label)}: {n}">'
-                f'{icon("shield", "s")}П{p} · {n}</span>')
+                f'{icon("shield", "s")}{g(f"p{p}")} · {n}</span>')
 
     regress = sum(1 for f in sec["findings"] if f["status"] == "regress")
     counters = cnt(1) + cnt(2) + cnt(3)
@@ -1054,14 +1060,14 @@ def _about(model: dict) -> str:
         f'{icon(marks.get(x.get("status"), ("question", ""))[0], "s", snapshot_mod.PASS_NAMES.get(x.get("status")))}'
         f'<span>{e(snapshot_mod.STAGES.get(x.get("id"), x.get("id") or "?"))}</span>'
         f'<b>{e(x.get("detail") or snapshot_mod.PASS_NAMES.get(x.get("status"), ""))}</b></div>' for x in passport)
-    stages = f'<div class="ptitle">Что удалось проверить</div><div class="agrid pass">{stages}</div>' if stages else ""
+    stages = f'<div class="tech"><div class="ptitle">Что удалось проверить</div><div class="agrid pass">{stages}</div></div>' if stages else ""
     wl = "".join(f'<div class="awarn">{icon("alert", "s")}<span>{e(t)}</span>{setup if s else ""}</div>' for t, s in warns)
     help_btn = (_advice_button(askai_mod.Advice(model).coverage(gaps), "Разобрать неполный срез с ИИ") if warns else "")
     short = " · ".join(x for x in (f'{router.get("model") or "роутер"} {router.get("firmware") or ""}'.strip() if router else "",
                                    f'портов {meta.get("ports_tested")}' if meta.get("ports_tested") else "") if x)
-    flag = (f'<span class="pc warn">{icon("alert", "s")}проверка неполная · {len(warns)}</span>' if warns
-            else f'<span class="pc good">{icon("check", "s")}полная</span>')
-    return (f'<details class="about"><summary>{icon("info", "s")}О срезе{" · " + e(short) if short else ""} {flag}</summary>'
+    flag = (f'<span class="pc warn">{icon("alert", "s")}{g("incomplete")} · {len(warns)}</span>' if warns
+            else f'<span class="pc good">{icon("check", "s")}{g("full")}</span>')
+    return (f'<details class="about"><summary>{icon("info", "s")}{g("about")}<span class="tech">{" · " + e(short) if short else ""}</span> {flag}</summary>'
             f'<div class="abody">{wl}{help_btn}<div class="agrid">{rows}</div>{stages}'
             f'{_stale_setting()}'
             f'<p class="muted">LanMap только читает сеть и ничего не меняет на устройствах.</p></div></details>')
@@ -1089,12 +1095,11 @@ def _summary(model: dict) -> str:
         if live:
             f = min(live, key=lambda x: x["priority"])
             dev = next((d for d in devs if d["key"] == f.get("key")), None)
-            more = (plural(len(live), ("находка", "находки", "находок")) + " безопасности"
-                    if len(live) > 1 else "одна находка безопасности")
+            more = gn(len(live), "finding_sec")
             cards.append(f'<button class="alert p{f["priority"]}" data-sec="{e(f["id"])}" data-kpi="security">'
                          f'<span class="aico">{icon("shield")}</span><span class="atext">'
-                         f'<span class="atag">{e(sec_mod.PRIORITY_NAMES[f["priority"]])}</span>'
-                         f'<b>{e(sec_mod.BY_ID[f["id"]].title)}</b>'
+                         f'<span class="atag">{g(f"p{f['priority']}_name")}</span>'
+                         f'<b>{terms(sec_mod.BY_ID[f["id"]].title)}</b>'
                          f'<span class="amore">{e(dev["title"]) + " · " if dev else ""}всего {more}</span></span>'
                          f'{icon("arrow", "s")}</button>')
         elif sec_mod.accepted(sec):
@@ -1110,23 +1115,23 @@ def _summary(model: dict) -> str:
             if review:
                 more += f" · пора пересмотреть: {review}"
             cards.append(f'<button class="alert p3 kept" data-kpi="security"><span class="aico">{icon("eye")}</span>'
-                         f'<span class="atext"><b>Открытых находок нет</b><span class="amore">{e(more)}</span></span>'
+                         f'<span class="atext"><b>{g("no_findings")}</b><span class="amore">{e(more)}</span></span>'
                          f'{icon("arrow", "s")}</button>')
         else:
             cards.append(f'<button class="alert ok" data-kpi="security"><span class="aico">{icon("check")}</span>'
-                         f'<span class="atext"><b>Открытых находок нет</b><span class="amore">проверки — '
+                         f'<span class="atext"><b>{g("no_findings")}</b><span class="amore">проверки — '
                          f'в разделе «Безопасность»</span></span></button>')
 
     def kpi(key: str, ico: str, big: str, label: str, cls: str = "", sub: str = "") -> None:
         cards.append(f'<button class="kpi {cls}" data-kpi="{key}"><span class="ico">{ico}</span><span><b>{big}</b>'
-                     f'<span class="l">{e(label)}</span>{"<span class=sub>" + e(sub) + "</span>" if sub else ""}</span></button>')
+                     f'<span class="l">{label if label.startswith("<") else e(label)}</span>{"<span class=sub>" + e(sub) + "</span>" if sub else ""}</span></button>')
 
     c = model.get("changes")
     if c and not c.get("error"):
         new = sum(1 for items in (c.get("by_key") or {}).values() for x in items if x["what"] == "new")
         kpi("new", icon("plus"), str(new), _word(new, ("новое устройство", "новых устройства", "новых устройств")),
             "add" if new else "")
-        kpi("changes", icon("delta"), str(c.get("total", 0)), "изменений с прошлого среза")
+        kpi("changes", icon("delta"), str(c.get("total", 0)), g("changes_kpi"))
     kpi("online", '<i class="dot"></i>', str(alive), "в сети",
         sub=f"ещё {len(devs) - alive} не отвечали" if len(devs) > alive else "")
     cl = model.get("checklist")
@@ -1212,12 +1217,12 @@ def render(model: dict) -> str:
         f'aria-label="{e(g)}: {count[g]}">{icon(GROUP_ICONS.get(g, "unknown"))}'
         f'<span class="badge">{count[g]}</span></button>' for g in groups)
     sections = []
-    for g in groups:
-        tiles = "".join(_tile(d, changes, found_by_key.get(d["key"])) for d in devs if d["identity"]["group"] == g)
-        is_open = "" if g == OFFLINE_GROUP else " open"
-        sections.append(f'<details class="group" data-g="{e(g)}" {gstyle(g)}{is_open}><summary>{icon("chevron", "s chev")}'
-                        f'<span class="gico">{icon(GROUP_ICONS.get(g, "unknown"))}</span>{e(g)} '
-                        f'<span class="n">{count[g]}</span></summary>'
+    for gname in groups:
+        tiles = "".join(_tile(d, changes, found_by_key.get(d["key"])) for d in devs if d["identity"]["group"] == gname)
+        is_open = "" if gname == OFFLINE_GROUP else " open"
+        sections.append(f'<details class="group" data-gname="{e(gname)}" {gstyle(gname)}{is_open}><summary>{icon("chevron", "s chev")}'
+                        f'<span class="gico">{icon(GROUP_ICONS.get(gname, "unknown"))}</span>{e(gname)} '
+                        f'<span class="n">{count[gname]}</span></summary>'
                         f'<div class="grid">{tiles}</div></details>')
     has_changes = any(((changes or {}).get("by_key") or {}).get(d["key"]) for d in devs)
     changed_btn = (f'<button class="iconbtn" id="f-changed">{icon("delta", "s")}<span>изменились</span></button>'
@@ -1305,16 +1310,16 @@ def render(model: dict) -> str:
   <div class="top">
     <button class="iconbtn navbtn" id="navbtn" type="button" aria-controls="side" aria-expanded="false" aria-label="Разделы">{icon("list", "s")}</button>
     <h1 id="sectitle">{e(secs[0][2])}</h1>
-    <span class="when">Сеть {e(iface.get('network', '?'))} · {e(started)}</span>
-    <button class="age" id="age" data-started="{e(meta.get("started", ""))}" hidden>{icon("refresh", "s")}<span></span></button>
+    <span class="when"><span class="tech">Сеть {e(iface.get('network', '?'))} · </span>{e(started)}</span>
+    <button class="age" id="age" data-started="{e(meta.get("started", ""))}" hidden>{icon("refresh", "s")}<span>{g("age")} <i class="n"></i> дн.</span></button>
     <span class="spacer"></span>
     <span id="scanst" class="scanst" hidden></span>
     <button class="iconbtn live-only findbtn" id="find" {tip("Найти устройство: выключи или включи его — увидишь, какое это")}>{icon("search", "s")}<span>Найти устройство</span></button>
     <!-- tray-controls -->
-    <button class="iconbtn live-only scanbtn" id="scan" {tip("Сделать новый срез сети")}>{icon("refresh", "s")}<span>Срез</span></button>
+    <button class="iconbtn live-only scanbtn" id="scan" {tip("Сделать новый срез сети")}>{icon("refresh", "s")}<span>{g("scan")}</span></button>
     <button class="iconbtn askbtn tip-l" id="askai" data-askai="{live({"text": askai_mod.text(model), "raw": askai_mod.raw(model)})}" {tip("Обезличенный отчёт для чата с ИИ")}>{icon("bot", "s")}<span>Спросить ИИ</span></button>
     <button class="iconbtn live-only tip-l" id="setup" {tip("Настройка: база производителей, вход в роутер, паспорт роутера")}>{icon("gear", "s")}</button>
-    {prefs_html()}
+    {prefs_html(mode=True)}
     <button class="iconbtn live-only quitbtn tip-l" id="quit" {tip("Выключить LanMap и закрыть вкладку")}>{icon("power", "s")}</button>
   </div>
 </header>
