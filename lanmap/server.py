@@ -396,6 +396,9 @@ class State:
         with self.write_lock:
             return ops.oui_update()
 
+    def _important(self, model: dict, name: str) -> None:
+        _important_events(self, model, name)
+
     def _step(self, text: str) -> None:
         with self.scan_lock:
             self.scan["stages"].append(text)
@@ -408,12 +411,24 @@ class State:
             snap = run_scan(net, on_step=self._step)
             self._step("Опознание и отчёт")
             with self.write_lock:
-                build(snap)
+                model = build(snap)
             result = {"snapshot": snap.name}
+            self._important(model, snap.name)
         except BaseException as exc:  # срез в фоне: любую ошибку показать в интерфейсе, а не уронить поток молча
             result = {"error": str(exc) or exc.__class__.__name__}
         with self.scan_lock:
             self.scan.update(result, running=False)
+
+
+def _important_events(state: "State", model: dict, name: str) -> None:
+    """A3: важное из нового среза — в журнал присмотра и уведомления (только когда присмотр работает)."""
+    if state.monitor is None:
+        return
+    from lanmap import importance
+    try:
+        importance.announce(state.monitor, importance.scan_events(model), name)
+    except Exception:  # разбор важного не должен портить итог среза
+        pass
 
 
 def _with_presence(html: str, token: str) -> str:
@@ -578,6 +593,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, self.state.presence.wait(pid, int(n) if n else None))
             if url.path == "/api/autostart":
                 return self._autostart(None)
+            if url.path == "/api/notify":
+                return self._json(200, ops.notify_view())
+            if url.path == "/api/schedule":
+                return self._json(200, ops.schedule_view(task=getattr(self.state.tray, "schedule", None)))
             if url.path == "/api/scan":
                 return self._json(200, self.state.scan_status())
             if url.path == "/api/watch":
@@ -682,6 +701,22 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as exc:
                 return self._json(500, {"error": str(exc)})
             return self._json(200, {"ok": True})
+        if route == "/api/schedule":
+            try:
+                with self.state.write_lock:
+                    return self._json(200, ops.schedule_set(body, getattr(self.state.tray, "schedule", None)))
+            except ops.OpError as exc:
+                return self._json(400, {"error": str(exc)})
+        if route == "/api/notify":
+            try:
+                with self.state.write_lock:
+                    res = ops.notify_set(body)
+            except ops.OpError as exc:
+                return self._json(400, {"error": str(exc)})
+            tray = self.state.tray
+            if tray is not None and getattr(tray, "dispatcher", None) is not None:
+                tray.dispatcher.configure(res["dispatcher"])
+            return self._json(200, res["view"])
         if route == "/api/autostart":
             if not isinstance(body.get("on"), bool):
                 return self._json(400, {"error": "нужно поле on: true или false"})

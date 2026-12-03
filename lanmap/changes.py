@@ -213,6 +213,16 @@ def _findings_diff(old: dict, new: dict, pairs: list[tuple[dict, dict]], tested_
     return added, removed, first
 
 
+def _regressed(old: dict, new: dict, pairs) -> list[dict]:
+    """Находки, которые вернулись именно в этом срезе (A3): «регресс» сейчас, а в прошлом срезе — нет
+    (её не было или отметка «исправлено» была поставлена после него)."""
+    so, sn = old.get("security") or {}, new.get("security") or {}
+    to_new = {a["key"]: b["key"] for a, b in pairs}
+    before = {(f["id"], to_new.get(f["key"], f["key"])): f.get("status") for f in so.get("findings") or []}
+    return [f for f in sn.get("findings") or []
+            if f.get("status") == "regress" and before.get((f["id"], f["key"])) != "regress"]
+
+
 VPN_STATES = {"up": "работает", "degraded": "с перебоями", "down": "не работает", "idle": "без трафика",
               "off": "выключен", "unknown": "нечем проверить"}
 
@@ -305,6 +315,7 @@ def compare(old: dict, new: dict, tested_old: set[int] | None = None, tested_new
 
     added, removed, first = _findings_diff(old, new, pairs, tested_old, tested_new)
     result["findings_added"], result["findings_removed"] = added, removed
+    result["regressed"] = _regressed(old, new, pairs)
     result["checklist"] = cl_mod.compare(old.get("checklist"), new.get("checklist"))
     for f in added:
         result["by_key"].setdefault(f["key"], []).append(

@@ -285,6 +285,42 @@ def _serve(args) -> int:
     return 0
 
 
+def cmd_schedule(args) -> int:
+    """A2: срез по расписанию — показать или задать (off / daily ЧЧ:ММ / weekly ДЕНЬ ЧЧ:ММ)."""
+    from lanmap import ops, schedule
+    changes: dict = {}
+    if args.mode:
+        changes["mode"] = args.mode
+    if args.time:
+        changes["time"] = args.time
+    if args.day is not None:
+        changes["weekday"] = args.day - 1
+    view = ops.schedule_set(changes) if changes else ops.schedule_view()
+    if view.get("error"):
+        print(f"Ошибка в настройках: {view['error']}")
+    print(f"Срез по расписанию: {view['text']}")
+    if view["mode"] != "off":
+        print("Работает, пока LanMap в трее (serve --tray или автозапуск). Пропущенный срез догоняется при запуске.")
+    return 0
+
+
+def cmd_notify(args) -> int:
+    """A3: уведомления только о важном — показать или поменять категории и порог обрыва интернета."""
+    from lanmap import ops
+    changes: dict = {}
+    if args.on or args.off:
+        changes["categories"] = {**{k: True for k in args.on or []}, **{k: False for k in args.off or []}}
+    if args.minutes is not None:
+        changes["internet_minutes"] = args.minutes
+    view = ops.notify_set(changes)["view"] if changes else ops.notify_view()
+    for c in view["categories"]:
+        extra = f' (дольше {view["internet_minutes"]} мин)' if c["key"] == "internet" else ""
+        print(f'{"[x]" if c["on"] else "[ ]"} {c["key"]:<9} {c["label"]}{extra}')
+    if changes:
+        print("Сохранено. Работающий трей возьмёт настройки после перезапуска; из ⚙ — сразу.")
+    return 0
+
+
 def cmd_autostart(args) -> int:
     from lanmap import autostart
     if args.action == "status":
@@ -935,6 +971,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--tray", action="store_true",
                    help="сразу в трей с присмотром; вывод — в data/logs/lanmap.log (для автозапуска через pythonw)")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("schedule", help="срез по расписанию, пока LanMap в трее: выключено / каждый день / раз в неделю")
+    p.add_argument("mode", nargs="?", choices=["off", "daily", "weekly"])
+    p.add_argument("--time", metavar="ЧЧ:ММ", help="время среза, например 03:00")
+    p.add_argument("--day", type=int, choices=range(1, 8), metavar="1-7", help="день недели для weekly: 1 — понедельник … 7 — воскресенье")
+    p.set_defaults(func=cmd_schedule)
+
+    from lanmap.importance import CATEGORIES, MINUTE_CHOICES
+    p = sub.add_parser("notify", help="уведомления трея только о важном: категории и порог обрыва интернета")
+    p.add_argument("--on", action="append", choices=list(CATEGORIES), metavar="КАТЕГОРИЯ",
+                   help="включить категорию: " + ", ".join(CATEGORIES))
+    p.add_argument("--off", action="append", choices=list(CATEGORIES), metavar="КАТЕГОРИЯ", help="выключить категорию")
+    p.add_argument("--minutes", type=int, choices=MINUTE_CHOICES, help="уведомлять об обрыве интернета дольше N минут")
+    p.set_defaults(func=cmd_notify)
 
     p = sub.add_parser("autostart", help="запуск вместе с Windows: задача Планировщика при входе, сразу в трей")
     p.add_argument("action", choices=["on", "off", "status"])

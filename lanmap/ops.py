@@ -605,3 +605,46 @@ def ai_apply(target: str, answer: str, to_registry: bool = True, save_rule: bool
     if not done["registry"] and not done["rule"]:
         raise OpError("Нечего записывать: отметь реестр или правило")
     return done
+
+
+# --- уведомления только о важном (A3) -----------------------------------------------------------------
+
+def notify_view(settings: dict | None = None) -> dict:
+    """Настройки уведомлений для ⚙ и командной строки: категории с подписями, порог обрыва интернета."""
+    from lanmap import importance
+    s = settings or importance.load()
+    return {"categories": [{"key": k, "label": label, "on": s["categories"][k]}
+                           for k, (label, _) in importance.CATEGORIES.items()],
+            "internet_minutes": s["internet_minutes"], "choices": list(importance.MINUTE_CHOICES)}
+
+
+def notify_set(changes: dict) -> dict:
+    """Сохранить настройки уведомлений (data/notify.json); вернуть вид и настройки для диспетчера."""
+    from lanmap import importance
+    s = importance.save(changes)
+    return {"view": notify_view(s), "dispatcher": importance.dispatcher_settings(s)}
+
+
+# --- срез по расписанию (A2) -----------------------------------------------------------------------
+
+def schedule_view(settings: dict | None = None, task=None) -> dict:
+    """Расписание срезов для ⚙ и командной строки; task — задание присмотра (есть, когда LanMap в трее)."""
+    from lanmap import schedule
+    error = None
+    if settings is None:
+        try:
+            settings = schedule.load()
+        except UserError as exc:
+            settings, error = dict(schedule.DEFAULT), str(exc)
+    out = {**settings, "text": schedule.describe(settings), "modes": schedule.MODES,
+           "weekdays": list(schedule.WEEKDAYS), "watching": task is not None}
+    if error:
+        out["error"] = error
+    if task is not None and task.last.get("text"):
+        out["last"] = task.last["text"]
+    return out
+
+
+def schedule_set(changes: dict, task=None) -> dict:
+    from lanmap import schedule
+    return schedule_view(schedule.save(changes), task)

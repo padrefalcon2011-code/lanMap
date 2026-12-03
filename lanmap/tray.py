@@ -11,8 +11,9 @@ import time
 import webbrowser
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from urllib.parse import quote
 
-from lanmap import autostart, internet, monitor, notify, server, vpn_watch
+from lanmap import autostart, importance, internet, monitor, notify, schedule, server, vpn_watch
 from lanmap.util import UserError
 
 WM_TRAY = 0x8001
@@ -112,15 +113,21 @@ class Tray:
         self.messages = queue.SimpleQueue()
         self.events = queue.SimpleQueue()
         self.dispatcher = notify.Dispatcher(self.events.put)
+        try:  # A3: категории и порог обрыва — из data/notify.json; испорченный файл — умолчания
+            self.dispatcher.configure(importance.dispatcher_settings(importance.load()))
+        except (UserError, OSError):
+            self.dispatcher.configure(importance.dispatcher_settings(importance.defaults()))
         self.watcher = monitor.Monitor(self.dispatcher.submit)
         internet.attach(self.watcher)
         self.vpn = vpn_watch.attach(self.watcher)
+        self.schedule = schedule.attach(self.watcher, httpd.state.start_scan)  # A2: срез по расписанию
         self.stopped = threading.Event()
         self.ready = threading.Event()
         self.error = None
         self.hwnd = None
         self.thread = threading.Thread(target=self._run, daemon=True, name="lanmap-tray")
         self.current_event = None
+        self.current_anchor = None
         self.icons: dict[str, int] = {}
         self.shown = ("ok", "")
         self.level_at = 0.0
@@ -158,6 +165,7 @@ class Tray:
         # В системном уведомлении только вид события. Детали видны в защищённом журнале.
         # items — от notify.Dispatcher: [{"id": ..., "title": ...}], заголовок уже без IP и MAC.
         self.current_event = items[0]["id"] if len(items) == 1 else None
+        self.current_anchor = items[0].get("anchor") if len(items) == 1 else None
         self.icon.title = items[0]["title"] if len(items) == 1 else f"События в сети · {len(items)}"
         self.icon.text = "Открыть журнал LanMap"
         self.icon.info_flags = 1  # NIIF_INFO
@@ -252,7 +260,10 @@ class Tray:
                 elif action in (WM_RBUTTONUP, WM_CONTEXTMENU):
                     self._popup()
                 elif action == NIN_BALLOONUSERCLICK:
-                    self._open(journal=True, event_id=self.current_event)
+                    if self.current_anchor:  # событие среза — сразу к карточке в отчёте
+                        webbrowser.open(server.url_for(self.httpd, "/") + "#" + quote(self.current_anchor, safe=""))
+                    else:
+                        self._open(journal=True, event_id=self.current_event)
                 elif action == self.taskbar_created:
                     self._add_icon()
                     self._level(force=True)

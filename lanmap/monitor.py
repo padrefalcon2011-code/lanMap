@@ -19,7 +19,7 @@ from typing import Callable
 from lanmap import health, ops, registry, routers, scan, snapshot
 from lanmap.journal import Journal
 from lanmap.collectors import ScanContext, discovery, live
-from lanmap.util import UserError, data_dir, norm_mac, read_json, read_state, write_json
+from lanmap.util import UserError, data_dir, is_private_mac, norm_mac, read_json, read_state, write_json
 
 INTERVAL = 120
 DAY = 86400
@@ -157,7 +157,8 @@ def observe(state: dict, network: tuple[str, str], source: str, clients: list[di
     found = []
     for key, (mac, client) in active.items():
         previous = known.get(key)
-        known[key] = {"seen": now, "source": source}
+        heard = str(client.get("hostname") or client.get("label") or "")[:80]
+        known[key] = {"seen": now, "source": source, **({"name": heard} if heard else {})}
         if quiet:
             continue
         seen = previous["seen"] if previous is not None else None
@@ -169,11 +170,21 @@ def observe(state: dict, network: tuple[str, str], source: str, clients: list[di
             continue
         signed = registry.entry_for(owner, key) or {}
         name = signed.get("name") or client.get("label") or client.get("hostname")
+        # A3: новое, но знакомое — подписанное владельцем или телефон со случайным MAC, чьё имя уже было
+        # у другого устройства этой сети. В журнале есть, уведомления нет.
+        hush = kind == "new" and (bool(signed) or _familiar(key, mac, heard, known))
         found.append(_event(state, kind, now, name=str(name)[:160] if name else None, mac=mac,
                             ip=str(client["ip"])[:40] if client.get("ip") else None,
                             network=network[0], segment=str(client.get("segment") or "")[:80],
-                            source=source, seen=seen))
+                            source=source, seen=seen, **({"quiet": True} if hush else {})))
     return found
+
+
+def _familiar(key: str, mac: str, name: str, known: dict) -> bool:
+    if not name or not is_private_mac(mac):
+        return False
+    low = name.lower()
+    return any(k != key and str(v.get("name") or "").lower() == low for k, v in known.items())
 
 
 @dataclass

@@ -581,6 +581,7 @@ dialog.setupdlg::backdrop{background:rgba(0,0,0,.45)}
 .sxico svg.i{width:24px;height:24px}
 .sx.ok .sxico{background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}
 .sx.warn .sxico{background:var(--warn-soft);color:var(--warn)}
+.schl input{flex:none;width:auto}.ntl{display:grid;gap:4px;margin-top:6px}.ntl select{margin-left:4px}.ntl .autosw{margin:0;font-weight:500}
 .sxhead b{font-size:.9375rem}.sxst{font-size:.75rem;color:var(--muted)}.sx.ok .sxst{color:var(--good)}.sx.warn .sxst{color:var(--warn-text)}
 .sxn{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--on-fill);font-size:.75rem;font-weight:700}
 .sx p{margin:8px 0 0;font-size:.8125rem;color:var(--muted)}
@@ -1465,8 +1466,16 @@ function mount(box,numbered){
   <label class="autosw"><input type="checkbox" data-auto disabled> Запускать вместе с Windows</label>
   <p>После входа в Windows LanMap сам появится в трее и будет присматривать за сетью: без окон и вопросов.</p>
   <p class="sxmsg"></p></section>
+ <section class="sx" id="st-sched"><div class="sxhead"><span class="sxico">${ico('refresh')}</span><b>Срез по расписанию</b>
+   <span class="sxst"></span></div>
+  <div class="lv schl"></div>
+  <p>Срез идёт сам и тихо, пока LanMap в трее. Пропущенный (ПК был выключен) — догоняется при следующем запуске. При экономии заряда — откладывается.</p>
+  <p class="sxmsg"></p></section>
+ <section class="sx" id="st-notify"><div class="sxhead"><span class="sxico">${ico('alert')}</span><b>Уведомления</b>
+   <span class="sxst"></span></div>
+  <p>Только о важном. Остальное — в журнале присмотра.</p><div class="ntl"></div><p class="sxmsg"></p></section>
  <div class="lv"><button class="act" type="button" data-advice-kind="setup">${ico('bot')}Помощь ИИ с настройкой</button></div>`;
- ouiInit(box);routerInit(box);probeInit(box);autoInit(box);}
+ ouiInit(box);routerInit(box);probeInit(box);autoInit(box);schedInit(box);notifyInit(box);}
 
 // --- база производителей -------------------------------------------------------------------
 function ouiShow(box,j){const st=$('#st-oui',box),b=$('[data-oui]',st),msg=$('.sxmsg',st);
@@ -1542,6 +1551,35 @@ function autoInit(box){const cb=$('#st-auto [data-auto]',box);
   $('#st-auto .sxst',box).textContent=want?'включаю…':'выключаю…';
   try{autoShow(box,await call('/api/autostart',{on:want}));}
   catch(e){let j=null;try{j=await call('/api/autostart');}catch(x){}autoShow(box,j,e.message);}});}
+
+// --- уведомления только о важном (A3): категории и порог обрыва интернета ------------------------------
+function notifyShow(box,j,err){const st=$('#st-notify',box),list=$('.ntl',st),msg=$('.sxmsg',st);
+ msg.className='sxmsg '+(err?'err':'muted');msg.textContent=err||'';if(!j)return;
+ const on=j.categories.filter(c=>c.on).length;$('.sxst',st).textContent=`включено ${on} из ${j.categories.length}`;
+ const mins=j.choices.map(m=>`<option value="${m}"${m===j.internet_minutes?' selected':''}>${m} мин</option>`).join('');
+ list.innerHTML=j.categories.map(c=>`<label class="autosw"><input type="checkbox" data-ncat="${esc(c.key)}"${c.on?' checked':''}> ${esc(c.label)}`
+  +(c.key==='internet'?` дольше <select data-nmin>${mins}</select>`:'')+'</label>').join('');
+ const send=async ch=>{list.querySelectorAll('input,select').forEach(x=>x.disabled=true);
+  try{notifyShow(box,await call('/api/notify',ch));}catch(e){notifyShow(box,j,e.message);}};
+ list.querySelectorAll('[data-ncat]').forEach(cb=>cb.addEventListener('change',()=>send({categories:{[cb.dataset.ncat]:cb.checked}})));
+ const sel=$('[data-nmin]',list);if(sel)sel.addEventListener('change',()=>send({internet_minutes:+sel.value}));}
+// --- срез по расписанию (A2) ------------------------------------------------------------------------
+function schedShow(box,j,err){const st=$('#st-sched',box),row=$('.schl',st),msg=$('.sxmsg',st);
+ msg.className='sxmsg '+(err||j&&j.error?'err':'muted');
+ msg.textContent=err||(j&&j.error)||(j&&j.mode!=='off'&&!j.watching?'Сейчас LanMap не в трее: срез по расписанию пойдёт, когда включишь присмотр.':'')||(j&&j.last)||'';
+ if(!j)return;st.className='sx '+(j.mode==='off'?'':'ok');$('.sxst',st).textContent=j.text;
+ const opt=(v,t,on)=>`<option value="${esc(v)}"${on?' selected':''}>${esc(t)}</option>`;
+ row.innerHTML=`<select data-smode>${Object.entries(j.modes).map(([k,t])=>opt(k,t,k===j.mode)).join('')}</select>`
+  +`<select data-sday${j.mode==='weekly'?'':' hidden'}>${j.weekdays.map((t,i)=>opt(i,t,i===j.weekday)).join('')}</select>`
+  +`<input type="time" data-stime value="${esc(j.time)}"${j.mode==='off'?' hidden':''}>`;
+ const send=async ch=>{row.querySelectorAll('select,input').forEach(x=>x.disabled=true);
+  try{schedShow(box,await call('/api/schedule',ch));}catch(e){schedShow(box,j,e.message);}};
+ $('[data-smode]',row).addEventListener('change',e=>send({mode:e.target.value}));
+ $('[data-sday]',row).addEventListener('change',e=>send({weekday:+e.target.value}));
+ $('[data-stime]',row).addEventListener('change',e=>{if(e.target.value)send({time:e.target.value.slice(0,5)});});}
+function schedInit(box){call('/api/schedule').then(j=>schedShow(box,j)).catch(e=>schedShow(box,null,e.message));}
+
+function notifyInit(box){call('/api/notify').then(j=>notifyShow(box,j)).catch(e=>notifyShow(box,null,e.message));}
 
 function open(){if(!dlg){dlg=document.createElement('dialog');dlg.className='setupdlg';
   dlg.innerHTML=`<div class="dh"><h2>${ico('gear')}Настройка</h2><button class="iconbtn" data-close title="Закрыть">${ico('x')}</button></div><div></div>`;
