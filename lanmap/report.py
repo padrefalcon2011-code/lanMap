@@ -597,11 +597,11 @@ def _changes(model: dict) -> str:
         return (f'<details class="panel" id="changes">{head}<div class="panel-body">'
                 f'<div class="note">{icon("check", "s")}Ничего заметного не изменилось.</div>{notes}</div></details>')
 
-    parts = []
+    parts, small = [], []   # B3: важное — сразу, мелочи — свёрнуты
 
-    def group(title: str, rows: list[str]) -> None:
+    def group(title: str, rows: list[str], minor: bool = False) -> None:
         if rows:
-            parts.append(f'<div class="cgroup"><h3>{e(title)}</h3>{"".join(rows)}</div>')
+            (small if minor else parts).append(f'<div class="cgroup"><h3>{e(title)}</h3>{"".join(rows)}</div>')
 
     def row(d: dict, chips: str, cls: str = "") -> str:
         ip = f'<span class="ip mono">{e(", ".join(d["ips"]))}</span>' if d.get("ips") else ""
@@ -616,30 +616,45 @@ def _changes(model: dict) -> str:
 
     if cl:
         crit = sec_mod.CRITERIA
-        group("Порядок в сети",
-              [f'<div class="crow"><span class="pc add">{icon("check", "s")}{e(k)}</span><span>выполнен: {e(crit[k])}</span></div>'
-               for k in cl["better"]]
-              + [f'<div class="crow"><span class="pc crit">{icon("alert", "s")}{e(k)}</span><span>снова не выполнен: '
-                 f'{e(crit[k])}</span></div>' for k in cl["worse"]])
+        group("Порядок в сети стал хуже",
+              [f'<div class="crow"><span class="pc crit">{icon("alert", "s")}<span class="tech">{e(k)}</span></span>'
+               f'<span>снова не выполнен: {e(crit[k])}</span></div>' for k in cl["worse"]])
+        group("Порядок в сети стал лучше",
+              [f'<div class="crow"><span class="pc add">{icon("check", "s")}<span class="tech">{e(k)}</span></span>'
+               f'<span>выполнен: {e(crit[k])}</span></div>' for k in cl["better"]], True)
     group("Новые находки безопасности", [frow(f) for f in c.get("findings_added") or []])
-    group("Находок больше нет", [frow(f, True) for f in c.get("findings_removed") or []])
+    group("Находок больше нет", [frow(f, True) for f in c.get("findings_removed") or []], True)
     group("Новые устройства", [row(d, change_chip({"what": "new", "text": "в прошлом срезе этого устройства не было"}))
                                for d in c["new"]])
-    group("Изменились", [row(d, "".join(change_chip(x) for x in d["items"])) for d in c["changed"]])
-    group("Пропали", [row(d, change_chip({"what": "gone", "text": "в этом срезе устройства нет"}), "gone") for d in c["gone"]])
-    group("Закрытые пробросы",
-          [_fw_row(f, by_ip, present, f'<span class="pc del">{icon("minus", "s")}</span>') for f in c["forwards_removed"]])
+
+    def chips(d: dict, minor: bool) -> str:
+        return "".join(change_chip(x) for x in d["items"] if bool(x.get("minor")) == minor)
+    group("Изменились", [row(d, chips(d, False)) for d in c["changed"] if chips(d, False)])
     group("Роутер", [f'<div class="crow">{icon("router", "s")}<span>{e(t)}</span></div>' for t in c["router"]])
-    group("VPN", [f'<div class="crow">{icon("shield", "s")}<span>{e(t)}</span></div>' for t in c.get("vpn") or []])
+    group("Изменились по мелочи", [row(d, chips(d, True)) for d in c["changed"] if chips(d, True)], True)
+    group("Пропали", [row(d, change_chip({"what": "gone", "text": "в этом срезе устройства нет"}), "gone")
+                      for d in c["gone"]], True)
+    group("Закрытые пробросы",
+          [_fw_row(f, by_ip, present, f'<span class="pc del">{icon("minus", "s")}</span>') for f in c["forwards_removed"]],
+          True)
+    group("VPN", [f'<div class="crow">{icon("shield", "s")}<span>{e(t)}</span></div>' for t in c.get("vpn") or []], True)
     offline_title = "Вышли из сети (роутер их помнит)" if c.get("has_router") else "Не ответили в этот раз"
     group(offline_title, [row(d, change_chip({"what": "offline", "text": "в прошлый раз отвечало, сейчас нет"}))
-                          for d in c["offline"]])
+                          for d in c["offline"]], True)
     group("Снова в сети", [row(d, change_chip({"what": "online", "text": "в прошлый раз не отвечало, сейчас в сети"}))
-                           for d in c["online"]])
+                           for d in c["online"]], True)
     if p.get("new") or p.get("gone"):
-        parts.append(f'<div class="note">{icon("shuffle", "s")}<span>Случайный MAC: '
+        small.append(f'<div class="note">{icon("shuffle", "s")}<span>Случайный MAC: '
                      f'+{p.get("new", 0)} / −{p.get("gone", 0)}. Телефоны меняют такой MAC, поштучно не сравниваются.</span></div>')
-    return (f'<details class="panel" id="changes">{head}<div class="panel-body">{notes}{"".join(parts)}</div></details>')
+    imp, minor = c.get("important", 0), c.get("minor", 0)
+    lead = (f'<div class="clead"><b class="{"add" if imp else "good"}">{imp} {_word(imp, ("важное", "важных", "важных"))}</b>'
+            f' · {minor} {_word(minor, ("мелочь", "мелочи", "мелочей"))}</div>')
+    if not parts:
+        parts.append(f'<div class="note">{icon("check", "s")}Важного не случилось: новых устройств, находок и дверей нет.</div>')
+    tail = (f'<details class="cminor"><summary>{icon("chevron", "s chev")}ещё {minor} '
+            f'{_word(minor, ("мелочь", "мелочи", "мелочей"))}</summary>{"".join(small)}</details>' if small else "")
+    return (f'<details class="panel" id="changes">{head}<div class="panel-body">{notes}{lead}{"".join(parts)}{tail}'
+            f'</div></details>')
 
 
 # --- порядок в сети (чек-лист E1–E9) ------------------------------------------------------------
@@ -1131,7 +1146,9 @@ def _summary(model: dict) -> str:
         new = sum(1 for items in (c.get("by_key") or {}).values() for x in items if x["what"] == "new")
         kpi("new", icon("plus"), str(new), _word(new, ("новое устройство", "новых устройства", "новых устройств")),
             "add" if new else "")
-        kpi("changes", icon("delta"), str(c.get("total", 0)), g("changes_kpi"))
+        minor = c.get("minor", 0)   # B3: крупно — только важные, мелочи — подписью
+        kpi("changes", icon("delta"), str(c.get("important", c.get("total", 0))), g("changes_kpi"),
+            sub=f"ещё {minor} {_word(minor, ('мелочь', 'мелочи', 'мелочей'))}" if minor else "")
     kpi("online", '<i class="dot"></i>', str(alive), "в сети",
         sub=f"ещё {len(devs) - alive} не отвечали" if len(devs) > alive else "")
     cl = model.get("checklist")

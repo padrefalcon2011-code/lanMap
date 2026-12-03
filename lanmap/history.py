@@ -44,6 +44,9 @@ def observe(snapshot: Path, devices: list[dict], limit: int = HISTORY_LIMIT) -> 
     started = [(snap_mod.meta(p).get("started") or p.name)[:16] for p in snaps]
     started.append(((snap_mod.meta(snapshot).get("started")) or Path(snapshot).name)[:16])
     marks = {d["key"]: [] for d in devices}
+    # B3: сколько раз порт был открыт в старых срезах, когда устройство отвечало, — для «плавающих» портов
+    ports: dict[str, dict[int, int]] = {d["key"]: {} for d in devices}
+    alive_old = {d["key"]: 0 for d in devices}
     for p in snaps:
         try:
             old = (read_json(p / "devices.json", {}) or {}).get("devices") or []
@@ -54,6 +57,11 @@ def observe(snapshot: Path, devices: list[dict], limit: int = HISTORY_LIMIT) -> 
         for d in devices:
             o = here.get(d["key"])
             marks[d["key"]].append("·" if o is None else ("1" if o.get("alive") else "0"))
+            if o is not None and o.get("alive"):
+                alive_old[d["key"]] += 1
+                for s in o.get("services") or []:
+                    if isinstance(s.get("port"), int):
+                        ports[d["key"]][s["port"]] = ports[d["key"]].get(s["port"], 0) + 1
     out = {}
     for d in devices:
         row = marks[d["key"]] + ["1" if d.get("alive") else "0"]
@@ -61,5 +69,6 @@ def observe(snapshot: Path, devices: list[dict], limit: int = HISTORY_LIMIT) -> 
         alive = [i for i, x in enumerate(row) if x == "1"]
         out[d["key"]] = {"marks": "".join(row), "seen": len(seen),
                          "first": started[seen[0]] if seen else None,
-                         "last_alive": started[alive[-1]] if alive else None}
+                         "last_alive": started[alive[-1]] if alive else None,
+                         "alive_old": alive_old[d["key"]], "ports": ports[d["key"]]}
     return {"snapshots": started, "by_key": out}

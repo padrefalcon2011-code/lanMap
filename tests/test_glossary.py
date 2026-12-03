@@ -50,7 +50,10 @@ class GlossaryTest(unittest.TestCase):
 class ReportModeTest(unittest.TestCase):
     def test_report_marks_tech_and_words(self):
         from lanmap.report import render
-        from tests.test_core import mdev, model
+        try:
+            from test_core import mdev, model
+        except ImportError:
+            from tests.test_core import mdev, model
         d = mdev("00:00:5E:00:53:01", ["192.0.2.11"], ports=[80])
         d["identity"] = {"type": "camera", "type_label": "Камера", "group": "Камеры", "vendor": "Test", "model": "X1",
                          "firmware": "1.0", "os": None, "name": None, "confidence": 3, "chosen": {}, "rules": [],

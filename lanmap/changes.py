@@ -343,12 +343,63 @@ def compare(old: dict, new: dict, tested_old: set[int] | None = None, tested_new
                        + len(added) + len(removed))
     if result["checklist"]:
         result["total"] += len(result["checklist"]["better"]) + len(result["checklist"]["worse"])
+    _classify(result, new)
     return result
+
+
+# --- B3: важное и мелочи ------------------------------------------------------------------------------
+
+# Порты, через которые устройством управляют или берут файлы: новый такой порт — важное изменение
+DANGEROUS_PORTS = {21: "FTP", 23: "Telnet", 139: "NetBIOS", 445: "SMB", 3389: "RDP", 5555: "ADB", 5900: "VNC"}
+
+
+def floating(dev: dict, port: int) -> bool:
+    """Порт «плавает»: уже бывал открыт в прошлых срезах, но меньше чем в половине тех, где устройство отвечало
+    (считая этот). Впервые открытый порт не плавает — он новый."""
+    h = dev.get("history") or {}
+    seen = (h.get("ports") or {}).get(port) or (h.get("ports") or {}).get(str(port)) or 0
+    if not seen:
+        return False
+    return 2 * (seen + 1) < (h.get("alive_old") or 0) + 1
+
+
+def _reserved(model: dict, dev: dict) -> bool:
+    """Адрес устройства закреплён в роутере (резервация DHCP): смена такого адреса — не обычная аренда."""
+    mac = (dev.get("mac") or "").upper()
+    res = (model.get("router") or {}).get("reservations") or []
+    return bool(mac) and any(str(r.get("mac") or "").upper() == mac for r in res)
+
+
+def _item_minor(item: dict, dev: dict, model: dict) -> bool:
+    what = item["what"]
+    if what in ("new", "finding", "firmware", "serial"):
+        return False
+    if what == "port_open":
+        return item["port"] not in DANGEROUS_PORTS or floating(dev, item["port"])
+    if what == "ip":
+        return not _reserved(model, dev)   # смена адреса по DHCP без резервации — мелочь
+    return True                            # имя, закрытый порт, ушло из сети, снова в сети
+
+
+def _classify(result: dict, model: dict) -> None:
+    """Каждому изменению устройства — поле minor; итоги important + minor = total (устройство с хотя бы одним
+    важным изменением — важное)."""
+    devs = {d["key"]: d for d in model.get("devices") or []}
+    for key, items in result["by_key"].items():
+        dev = devs.get(key) or {}
+        for item in items:
+            item["minor"] = _item_minor(item, dev, model)
+    changed_important = sum(1 for d in result["changed"] if any(not x.get("minor") for x in d["items"]))
+    important = (len(result["new"]) + changed_important + len(result["forwards_added"]) + len(result["router"])
+                 + len(result.get("findings_added") or []) + len((result.get("checklist") or {}).get("worse") or []))
+    result["important"] = important
+    result["minor"] = result["total"] - important
 
 
 def summary(changes: dict) -> str:
     """Одна строка для консоли."""
-    parts = [f'новых {len(changes["new"])}', f'пропало {len(changes["gone"])}', f'изменилось {len(changes["changed"])}']
+    parts = [f'важных {changes.get("important", 0)} · мелочей {changes.get("minor", 0)}',
+             f'новых {len(changes["new"])}', f'пропало {len(changes["gone"])}', f'изменилось {len(changes["changed"])}']
     if changes["forwards_added"] or changes["forwards_removed"]:
         parts.append(f'пробросы +{len(changes["forwards_added"])}/−{len(changes["forwards_removed"])}')
     if changes.get("findings_added") or changes.get("findings_removed"):

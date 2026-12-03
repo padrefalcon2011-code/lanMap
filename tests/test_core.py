@@ -652,7 +652,7 @@ class HistoryTest(unittest.TestCase):
         h = history.observe(now, cur)
         self.assertEqual(len(h["snapshots"]), 3)
         self.assertEqual(h["by_key"][MAC_B], {"marks": "101", "seen": 3, "first": "2026-01-01T10:00",
-                                              "last_alive": "2026-01-05T10:00"})
+                                              "last_alive": "2026-01-05T10:00", "alive_old": 1, "ports": {}})
         self.assertEqual(h["by_key"][MAC_C]["marks"], "·10")
         self.assertEqual(h["by_key"][MAC_A]["marks"], "··1")
         row = _history({"history": h["by_key"][MAC_C]})
